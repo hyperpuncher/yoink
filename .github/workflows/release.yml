@@ -176,7 +176,7 @@ jobs:
                   done
                   git -C "$dir" config user.name hyperpuncher
                   git -C "$dir" config user.email hyperpuncher@users.noreply.github.com
-                  git -C "$dir" add "manifests/h/hyperpuncher/yoink/$version"
+                  git -C "$dir" add --sparse "manifests/h/hyperpuncher/yoink/$version"
                   if ! git -C "$dir" diff --cached --quiet; then
                     git -C "$dir" commit -m "New version: hyperpuncher.yoink version $version"
                     git -C "$dir" push -f origin "$branch"

@@ -21,11 +21,6 @@ jobs:
         permissions:
             contents: write
             actions: read
-        outputs:
-            sha_linux_x64: ${{ steps.release.outputs.sha_linux_x64 }}
-            sha_linux_arm64: ${{ steps.release.outputs.sha_linux_arm64 }}
-            sha_macos_arm64: ${{ steps.release.outputs.sha_macos_arm64 }}
-            sha_windows_x64: ${{ steps.release.outputs.sha_windows_x64 }}
         steps:
             - uses: actions/checkout@v7
               with:
@@ -37,10 +32,9 @@ jobs:
                   path: build/release
                   merge-multiple: true
                   skip-decompress: true
-            - uses: hyperpuncher/release-notes@v1
+            - uses: hyperpuncher/actions/release-notes@v1
               id: notes
             - name: create GitHub release
-              id: release
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
@@ -50,139 +44,37 @@ jobs:
                     --verify-tag \
                     --title "$GITHUB_REF_NAME" \
                     --notes-file "${{ steps.notes.outputs.path }}"
-                  for target in linux-x64 linux-arm64 macos-arm64; do
-                    sha=$(sha256sum "build/release/yoink-${target}.tar.zst" | cut -d" " -f1)
-                    echo "sha_${target//-/_}=${sha}" >> "$GITHUB_OUTPUT"
-                  done
-                  sha_win=$(sha256sum "build/release/yoink-windows-x64.zip" | cut -d" " -f1)
-                  echo "sha_windows_x64=${sha_win}" >> "$GITHUB_OUTPUT"
 
     aur:
         needs: release
-        runs-on: ubuntu-26.04
-        container: archlinux:base-devel
-        timeout-minutes: 15
-        defaults:
-            run:
-                shell: bash
-        steps:
-            - name: install tools
-              run: pacman -Syu --noconfirm --needed git openssh
-            - uses: actions/checkout@v7
-              with:
-                  persist-credentials: false
-            - name: prepare AUR packages
-              env:
-                  SHA_X86_64: ${{ needs.release.outputs.sha_linux_x64 }}
-                  SHA_AARCH64: ${{ needs.release.outputs.sha_linux_arm64 }}
-              run: |
-                  test -n "$SHA_X86_64" && test -n "$SHA_AARCH64"
-                  useradd --create-home builder
-                  mkdir -p build/aur
-                  chown -R builder:builder build/aur
-                  runuser -u builder -- bash scripts/prepare-aur.sh "${GITHUB_REF_NAME#v}" "$SHA_X86_64" "$SHA_AARCH64" build/aur
-            - name: publish AUR packages
-              env:
-                  AUR_KEY: ${{ secrets.AUR_KEY }}
-              run: |
-                  umask 077
-                  test -n "$AUR_KEY"
-                  printf '%s\n' "$AUR_KEY" > "$RUNNER_TEMP/aur_key"
-                  trap 'shred -u "$RUNNER_TEMP/aur_key"' EXIT
-                  export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/aur_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/.github/aur_known_hosts"
-                  for pkg in yoink-bin yoink-git; do
-                    dir="$RUNNER_TEMP/aur-$pkg"
-                    git -c init.defaultBranch=master clone --depth=1 --single-branch --no-tags "ssh://aur@aur.archlinux.org/$pkg.git" "$dir"
-                    cp "build/aur/$pkg/PKGBUILD" "build/aur/$pkg/.SRCINFO" "$dir/"
-                    git -C "$dir" config user.name hyperpuncher
-                    git -C "$dir" config user.email hyperpuncher@users.noreply.github.com
-                    git -C "$dir" add PKGBUILD .SRCINFO
-                    if ! git -C "$dir" diff --cached --quiet; then
-                      git -C "$dir" commit -m "chore: update $pkg for $GITHUB_REF_NAME"
-                      git -C "$dir" push origin HEAD:master
-                    fi
-                  done
+        uses: hyperpuncher/actions/.github/workflows/publish-aur.yml@v1
+        with:
+            tag: ${{ github.ref_name }}
+            name: yoink
+            include_license: false
+        secrets:
+            AUR_KEY: ${{ secrets.AUR_KEY }}
 
     homebrew:
         needs: release
-        runs-on: ubuntu-slim
-        steps:
-            - uses: actions/checkout@v7
-              with:
-                  persist-credentials: false
-            - name: generate formula
-              env:
-                  SHA_MACOS_ARM64: ${{ needs.release.outputs.sha_macos_arm64 }}
-                  SHA_LINUX_ARM64: ${{ needs.release.outputs.sha_linux_arm64 }}
-                  SHA_LINUX_X64: ${{ needs.release.outputs.sha_linux_x64 }}
-              run: |
-                  for s in "$SHA_MACOS_ARM64" "$SHA_LINUX_ARM64" "$SHA_LINUX_X64"; do
-                    test -n "$s"
-                  done
-                  mkdir -p build/release
-                  sed -e "s/@VERSION@/${GITHUB_REF_NAME#v}/g" \
-                    -e "s/@SHA256_MACOS_ARM64@/$SHA_MACOS_ARM64/g" \
-                    -e "s/@SHA256_LINUX_ARM64@/$SHA_LINUX_ARM64/g" \
-                    -e "s/@SHA256_LINUX_X64@/$SHA_LINUX_X64/g" \
-                    packaging/homebrew/yoink.rb.in >build/release/yoink.rb
-            - name: publish formula
-              env:
-                  GH_TOKEN: ${{ secrets.GH_PAT }}
-              run: |
-                  test -n "$GH_TOKEN"
-                  gh auth setup-git --hostname github.com
-                  dir="$RUNNER_TEMP/homebrew-tap"
-                  git clone --depth=1 --single-branch --no-tags https://github.com/hyperpuncher/homebrew-tap.git "$dir"
-                  mkdir -p "$dir/Formula"
-                  cp build/release/yoink.rb "$dir/Formula/yoink.rb"
-                  git -C "$dir" config user.name hyperpuncher
-                  git -C "$dir" config user.email hyperpuncher@users.noreply.github.com
-                  git -C "$dir" add Formula/yoink.rb
-                  if ! git -C "$dir" diff --cached --quiet; then
-                    git -C "$dir" commit -m "chore: update yoink for $GITHUB_REF_NAME"
-                    git -C "$dir" push
-                  fi
+        uses: hyperpuncher/actions/.github/workflows/publish-homebrew.yml@v1
+        with:
+            tag: ${{ github.ref_name }}
+            name: yoink
+            assets: |
+                SHA256_MACOS_ARM64=yoink-macos-arm64.tar.zst
+                SHA256_LINUX_ARM64=yoink-linux-arm64.tar.zst
+                SHA256_LINUX_X64=yoink-linux-x64.tar.zst
+        secrets:
+            GH_PAT: ${{ secrets.GH_PAT }}
 
     winget:
         needs: release
-        runs-on: ubuntu-slim
-        steps:
-            - uses: actions/checkout@v7
-              with:
-                  persist-credentials: false
-            - name: publish winget manifest
-              env:
-                  GH_TOKEN: ${{ secrets.WINGET_PAT }}
-                  SHA_WINDOWS_X64: ${{ needs.release.outputs.sha_windows_x64 }}
-              run: |
-                  test -n "$GH_TOKEN" && test -n "$SHA_WINDOWS_X64"
-                  version="${GITHUB_REF_NAME#v}"
-                  release_date=$(date -u +%Y-%m-%d)
-                  sha_upper="${SHA_WINDOWS_X64^^}"
-                  gh auth setup-git --hostname github.com
-                  dir="$RUNNER_TEMP/winget-pkgs"
-                  git clone --depth=1 --filter=blob:none --sparse https://github.com/microsoft/winget-pkgs.git "$dir"
-                  git -C "$dir" remote set-url origin https://github.com/hyperpuncher/winget-pkgs.git
-                  branch="yoink-$version"
-                  git -C "$dir" checkout -B "$branch"
-                  dest="$dir/manifests/h/hyperpuncher/yoink/$version"
-                  mkdir -p "$dest"
-                  for tmpl in packaging/winget/*.in; do
-                    out="$dest/$(basename "$tmpl" .in)"
-                    sed -e "s/@VERSION@/$version/g" \
-                      -e "s/@RELEASE_DATE@/$release_date/g" \
-                      -e "s/@SHA256_WINDOWS_X64@/$sha_upper/g" \
-                      "$tmpl" >"$out"
-                  done
-                  git -C "$dir" config user.name hyperpuncher
-                  git -C "$dir" config user.email hyperpuncher@users.noreply.github.com
-                  git -C "$dir" add --sparse "manifests/h/hyperpuncher/yoink/$version"
-                  if ! git -C "$dir" diff --cached --quiet; then
-                    git -C "$dir" commit -m "New version: hyperpuncher.yoink version $version"
-                    git -C "$dir" push -f origin "$branch"
-                    gh pr create \
-                      --repo microsoft/winget-pkgs \
-                      --head "hyperpuncher:$branch" \
-                      --title "New version: hyperpuncher.yoink version $version" \
-                      --body "Automated release for $GITHUB_REF_NAME"
-                  fi
+        uses: hyperpuncher/actions/.github/workflows/publish-winget.yml@v1
+        with:
+            tag: ${{ github.ref_name }}
+            id: hyperpuncher.yoink
+            assets: |
+                SHA256_WINDOWS_X64=yoink-windows-x64.zip
+        secrets:
+            WINGET_PAT: ${{ secrets.WINGET_PAT }}

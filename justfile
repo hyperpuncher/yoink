@@ -1,5 +1,4 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
-set lazy
 
 export MSYS_NO_PATHCONV := "1"
 

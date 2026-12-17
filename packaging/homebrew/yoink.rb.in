@@ -9,10 +9,6 @@ class Yoink < Formula
       url "https://github.com/hyperpuncher/yoink/releases/download/v#{version}/yoink-macos-arm64.tar.zst"
       sha256 "@SHA256_MACOS_ARM64@"
     end
-    on_intel do
-      url "https://github.com/hyperpuncher/yoink/releases/download/v#{version}/yoink-macos-x64.tar.zst"
-      sha256 "@SHA256_MACOS_X64@"
-    end
   end
 
   on_linux do

@@ -25,7 +25,6 @@ jobs:
             sha_linux_x64: ${{ steps.release.outputs.sha_linux_x64 }}
             sha_linux_arm64: ${{ steps.release.outputs.sha_linux_arm64 }}
             sha_macos_arm64: ${{ steps.release.outputs.sha_macos_arm64 }}
-            sha_macos_x64: ${{ steps.release.outputs.sha_macos_x64 }}
         steps:
             - uses: actions/checkout@v7
               with:
@@ -48,7 +47,7 @@ jobs:
                     --verify-tag \
                     --title "$GITHUB_REF_NAME" \
                     --notes-file "${{ steps.notes.outputs.path }}"
-                  for target in linux-x64 linux-arm64 macos-arm64 macos-x64; do
+                  for target in linux-x64 linux-arm64 macos-arm64; do
                     sha=$(sha256sum "build/release/yoink-${target}.tar.zst" | cut -d" " -f1)
                     echo "sha_${target//-/_}=${sha}" >> "$GITHUB_OUTPUT"
                   done
@@ -109,17 +108,15 @@ jobs:
             - name: generate formula
               env:
                   SHA_MACOS_ARM64: ${{ needs.release.outputs.sha_macos_arm64 }}
-                  SHA_MACOS_X64: ${{ needs.release.outputs.sha_macos_x64 }}
                   SHA_LINUX_ARM64: ${{ needs.release.outputs.sha_linux_arm64 }}
                   SHA_LINUX_X64: ${{ needs.release.outputs.sha_linux_x64 }}
               run: |
-                  for s in "$SHA_MACOS_ARM64" "$SHA_MACOS_X64" "$SHA_LINUX_ARM64" "$SHA_LINUX_X64"; do
+                  for s in "$SHA_MACOS_ARM64" "$SHA_LINUX_ARM64" "$SHA_LINUX_X64"; do
                     test -n "$s"
                   done
                   mkdir -p build/release
                   sed -e "s/@VERSION@/${GITHUB_REF_NAME#v}/g" \
                     -e "s/@SHA256_MACOS_ARM64@/$SHA_MACOS_ARM64/g" \
-                    -e "s/@SHA256_MACOS_X64@/$SHA_MACOS_X64/g" \
                     -e "s/@SHA256_LINUX_ARM64@/$SHA_LINUX_ARM64/g" \
                     -e "s/@SHA256_LINUX_X64@/$SHA_LINUX_X64/g" \
                     packaging/homebrew/yoink.rb.in >build/release/yoink.rb

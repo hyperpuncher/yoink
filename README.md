@@ -76,17 +76,23 @@ yoink https://example.com -o page.md
 yoink https://example.com/a https://example.com/b --out-dir ./pages -c 8
 ```
 
-| option | description |
-| --- | --- |
-| `-o, --output <path>` | write single-URL output to file |
-| `--out-dir <dir>` | write one file per URL into directory |
-| `-s, --select <selector>` | CSS selector to extract matching elements |
-| `-f, --format <fmt>` | output format: `md` or `html` (default: `md`) |
-| `-c, --concurrency <n>` | max parallel transfers for multiple URLs (default: `8`) |
-| `--timeout <secs>` | request timeout in seconds (default: `30`) |
-| `--proxy <url>` | HTTP or SOCKS proxy URL |
-| `--full` | extract full `<body>` instead of `<main>` |
-| `--raw` | disable default sanitization |
+| option                    | description                                             |
+| ------------------------- | ------------------------------------------------------- |
+| `-o, --output <path>`     | write single-URL output to file                         |
+| `--out-dir <dir>`         | write one file per URL into directory                   |
+| `-s, --select <selector>` | CSS selector to extract matching elements               |
+| `-f, --format <fmt>`      | output format: `md` or `html` (default: `md`)           |
+| `-c, --concurrency <n>`   | max parallel transfers for multiple URLs (default: `8`) |
+| `--timeout <secs>`        | request timeout in seconds (default: `30`)              |
+| `--proxy <url>`           | HTTP or SOCKS proxy URL                                 |
+| `--full`                  | extract full `<body>` instead of `<main>`               |
+| `--raw`                   | disable default sanitization                            |
+
+### agent skill
+
+```sh
+bunx skills add -g hyperpuncher/yoink
+```
 
 ## built with
 

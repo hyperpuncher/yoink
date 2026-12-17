@@ -152,7 +152,7 @@ jobs:
                   persist-credentials: false
             - name: publish winget manifest
               env:
-                  GH_TOKEN: ${{ secrets.GH_PAT }}
+                  GH_TOKEN: ${{ secrets.WINGET_PAT }}
                   SHA_WINDOWS_X64: ${{ needs.release.outputs.sha_windows_x64 }}
               run: |
                   test -n "$GH_TOKEN" && test -n "$SHA_WINDOWS_X64"

@@ -159,10 +159,10 @@ jobs:
                   version="${GITHUB_REF_NAME#v}"
                   release_date=$(date -u +%Y-%m-%d)
                   sha_upper="${SHA_WINDOWS_X64^^}"
-                  gh repo sync hyperpuncher/winget-pkgs
                   gh auth setup-git --hostname github.com
                   dir="$RUNNER_TEMP/winget-pkgs"
-                  git clone --depth=1 --filter=blob:none --sparse https://github.com/hyperpuncher/winget-pkgs.git "$dir"
+                  git clone --depth=1 --filter=blob:none --sparse https://github.com/microsoft/winget-pkgs.git "$dir"
+                  git -C "$dir" remote set-url origin https://github.com/hyperpuncher/winget-pkgs.git
                   branch="yoink-$version"
                   git -C "$dir" checkout -B "$branch"
                   dest="$dir/manifests/h/hyperpuncher/yoink/$version"

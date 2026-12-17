@@ -2,7 +2,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 exe := if os() == "windows" { ".exe" } else { "" }
 pkg_arch := if arch() == "x86_64" { "x64" } else if arch() == "aarch64" { "arm64" } else { error("unsupported arch: " + arch()) }
-tar := if os() == "windows" { '"$(cygpath -u -S)/tar.exe"' } else { "tar" }
+archive_ext := if os() == "windows" { "zip" } else { "tar.zst" }
+tar_cmd := if os() == "windows" { '"$(cygpath -u -S)/tar.exe" -a' } else { "tar --zstd" }
 
 default:
     @just --list
@@ -35,8 +36,8 @@ build profile="dev":
 bundle: (build "release")
     ./build/yoink{{exe}} --help >/dev/null
     mkdir -p build/release
-    {{tar}} --zstd -cf "build/release/yoink-{{os()}}-{{pkg_arch}}.tar.zst" -C build "yoink{{exe}}" -C .. LICENSE
-    ls -lh "build/release/yoink-{{os()}}-{{pkg_arch}}.tar.zst"
+    {{tar_cmd}} -cf "build/release/yoink-{{os()}}-{{pkg_arch}}.{{archive_ext}}" -C build "yoink{{exe}}" -C .. LICENSE
+    ls -lh "build/release/yoink-{{os()}}-{{pkg_arch}}.{{archive_ext}}"
 
 dev *args: build
     ./build/yoink{{exe}} {{args}}

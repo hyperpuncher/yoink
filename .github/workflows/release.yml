@@ -25,6 +25,7 @@ jobs:
             sha_linux_x64: ${{ steps.release.outputs.sha_linux_x64 }}
             sha_linux_arm64: ${{ steps.release.outputs.sha_linux_arm64 }}
             sha_macos_arm64: ${{ steps.release.outputs.sha_macos_arm64 }}
+            sha_windows_x64: ${{ steps.release.outputs.sha_windows_x64 }}
         steps:
             - uses: actions/checkout@v7
               with:
@@ -35,6 +36,7 @@ jobs:
                   pattern: yoink-*
                   path: build/release
                   merge-multiple: true
+                  skip-decompress: true
             - uses: hyperpuncher/release-notes@v1
               id: notes
             - name: create GitHub release
@@ -44,6 +46,7 @@ jobs:
               run: |
                   gh release create "$GITHUB_REF_NAME" \
                     build/release/yoink-*.tar.zst \
+                    build/release/yoink-*.zip \
                     --verify-tag \
                     --title "$GITHUB_REF_NAME" \
                     --notes-file "${{ steps.notes.outputs.path }}"
@@ -51,6 +54,8 @@ jobs:
                     sha=$(sha256sum "build/release/yoink-${target}.tar.zst" | cut -d" " -f1)
                     echo "sha_${target//-/_}=${sha}" >> "$GITHUB_OUTPUT"
                   done
+                  sha_win=$(sha256sum "build/release/yoink-windows-x64.zip" | cut -d" " -f1)
+                  echo "sha_windows_x64=${sha_win}" >> "$GITHUB_OUTPUT"
 
     aur:
         needs: release
@@ -136,4 +141,48 @@ jobs:
                   if ! git -C "$dir" diff --cached --quiet; then
                     git -C "$dir" commit -m "chore: update yoink for $GITHUB_REF_NAME"
                     git -C "$dir" push
+                  fi
+
+    winget:
+        needs: release
+        runs-on: ubuntu-slim
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: publish winget manifest
+              env:
+                  GH_TOKEN: ${{ secrets.GH_PAT }}
+                  SHA_WINDOWS_X64: ${{ needs.release.outputs.sha_windows_x64 }}
+              run: |
+                  test -n "$GH_TOKEN" && test -n "$SHA_WINDOWS_X64"
+                  version="${GITHUB_REF_NAME#v}"
+                  release_date=$(date -u +%Y-%m-%d)
+                  sha_upper="${SHA_WINDOWS_X64^^}"
+                  gh repo sync hyperpuncher/winget-pkgs
+                  gh auth setup-git --hostname github.com
+                  dir="$RUNNER_TEMP/winget-pkgs"
+                  git clone --depth=1 --filter=blob:none --sparse https://github.com/hyperpuncher/winget-pkgs.git "$dir"
+                  branch="yoink-$version"
+                  git -C "$dir" checkout -B "$branch"
+                  dest="$dir/manifests/h/hyperpuncher/yoink/$version"
+                  mkdir -p "$dest"
+                  for tmpl in packaging/winget/*.in; do
+                    out="$dest/$(basename "$tmpl" .in)"
+                    sed -e "s/@VERSION@/$version/g" \
+                      -e "s/@RELEASE_DATE@/$release_date/g" \
+                      -e "s/@SHA256_WINDOWS_X64@/$sha_upper/g" \
+                      "$tmpl" >"$out"
+                  done
+                  git -C "$dir" config user.name hyperpuncher
+                  git -C "$dir" config user.email hyperpuncher@users.noreply.github.com
+                  git -C "$dir" add "manifests/h/hyperpuncher/yoink/$version"
+                  if ! git -C "$dir" diff --cached --quiet; then
+                    git -C "$dir" commit -m "New version: hyperpuncher.yoink version $version"
+                    git -C "$dir" push -f origin "$branch"
+                    gh pr create \
+                      --repo microsoft/winget-pkgs \
+                      --head "hyperpuncher:$branch" \
+                      --title "New version: hyperpuncher.yoink version $version" \
+                      --body "Automated release for $GITHUB_REF_NAME"
                   fi

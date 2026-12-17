@@ -46,6 +46,12 @@ paru -S yoink-git
 brew install hyperpuncher/tap/yoink
 ```
 
+### windows
+
+```sh
+winget install hyperpuncher.yoink
+```
+
 ### binaries
 
 download from [releases](https://github.com/hyperpuncher/yoink/releases/latest) (linux, macos, windows)

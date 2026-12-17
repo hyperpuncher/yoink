@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: hyperpuncher.yoink
+PackageVersion: @VERSION@
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: yoink.exe
+  PortableCommandAlias: yoink
+ReleaseDate: @RELEASE_DATE@
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/hyperpuncher/yoink/releases/download/v@VERSION@/yoink-windows-x64.zip
+  InstallerSha256: @SHA256_WINDOWS_X64@
+ManifestType: installer
+ManifestVersion: 1.28.0

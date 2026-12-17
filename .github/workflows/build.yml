@@ -91,6 +91,6 @@ jobs:
             - uses: actions/upload-artifact@v7
               if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
               with:
-                  path: build/release/yoink-${{ matrix.platform }}-${{ matrix.arch }}.tar.zst
+                  path: build/release/yoink-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.platform == 'windows' && 'zip' || 'tar.zst' }}
                   archive: false
                   if-no-files-found: error

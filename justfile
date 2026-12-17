@@ -28,10 +28,9 @@ test:
 	mkdir -p build
 	odin test src -out:build/yoink-test{{exe}} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 
-[arg('profile', pattern='dev|release')]
 build profile="dev":
 	mkdir -p build
-	odin build src -out:build/yoink{{exe}} {{ if profile == "dev" { "-debug" } else { "-o:speed -no-bounds-check" } }}
+	odin build src -out:build/yoink{{exe}} {{ if profile == "dev" { "-debug" } else if profile == "release" { "-o:speed -no-bounds-check" } else { error("unsupported profile: " + profile) } }}
 
 bundle: (build "release")
 	./build/yoink{{exe}} --help >/dev/null

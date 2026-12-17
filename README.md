@@ -1,0 +1,99 @@
+# yoink
+
+url > md cli
+
+## features
+
+- 624 KB binary, zero third-party dependencies (links only `libcurl` + `libc`)
+- strips scripts, styles, hidden elements, zero-width chars, and control chars by default
+- scopes to `<main>` automatically, with optional CSS selector filtering
+- passes `text/markdown` responses through directly
+- fetches multiple URLs concurrently over multiplexed HTTP/2
+
+## benchmarks
+
+<div>
+	<picture>
+		<source
+			srcset=".github/benchmarks-dark.svg"
+			media="(prefers-color-scheme: dark)"
+		>
+		<source
+			srcset=".github/benchmarks-light.svg"
+			media="(prefers-color-scheme: light)"
+		>
+		<img src=".github/benchmarks-dark.svg" alt="yoink real-world benchmark results">
+	</picture>
+</div>
+
+> measured on Linux x86_64 (Arch) with 5 captured production pages (`en.wikipedia.org/wiki/Rust_(programming_language)`, `odin-lang.org/docs/overview/`, `docs.github.com`, `github.com/odin-lang/Odin`, `news.ycombinator.com`) replayed over loopback to remove network jitter, median of 3-7 runs, exact child `ru_maxrss` via `wait4`
+
+## install
+
+### arch
+
+```sh
+paru -S yoink-bin
+```
+
+```sh
+paru -S yoink-git
+```
+
+### macos
+
+```sh
+brew install hyperpuncher/tap/yoink
+```
+
+### binaries
+
+download from [releases](https://github.com/hyperpuncher/yoink/releases/latest) (linux, macos, windows)
+
+## usage
+
+```sh
+yoink <url>... [options]
+```
+
+```sh
+# print clean markdown to stdout
+yoink https://example.com
+
+# filter by CSS selector
+yoink https://example.com -s "article p"
+
+# write to file (format inferred from extension: .md or .html)
+yoink https://example.com -o page.md
+
+# fetch multiple URLs concurrently into a directory
+yoink https://example.com/a https://example.com/b --out-dir ./pages -c 8
+```
+
+| option | description |
+| --- | --- |
+| `-o, --output <path>` | write single-URL output to file |
+| `--out-dir <dir>` | write one file per URL into directory |
+| `-s, --select <selector>` | CSS selector to extract matching elements |
+| `-f, --format <fmt>` | output format: `md` or `html` (default: `md`) |
+| `-c, --concurrency <n>` | max parallel transfers for multiple URLs (default: `8`) |
+| `--timeout <secs>` | request timeout in seconds (default: `30`) |
+| `--proxy <url>` | HTTP or SOCKS proxy URL |
+| `--full` | extract full `<body>` instead of `<main>` |
+| `--raw` | disable default sanitization |
+
+## built with
+
+- [odin](https://odin-lang.org/)
+- [libcurl](https://curl.se/libcurl/)
+
+## development
+
+> requires odin (`dev-2026-12`), just, and libcurl
+
+```sh
+just check
+just test
+just build release
+just bundle
+```

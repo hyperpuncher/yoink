@@ -1,0 +1,142 @@
+name: release
+
+on:
+    push:
+        tags: ["v*"]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: release-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    build:
+        uses: ./.github/workflows/build.yml
+
+    release:
+        needs: build
+        runs-on: ubuntu-slim
+        permissions:
+            contents: write
+            actions: read
+        outputs:
+            sha_linux_x64: ${{ steps.release.outputs.sha_linux_x64 }}
+            sha_linux_arm64: ${{ steps.release.outputs.sha_linux_arm64 }}
+            sha_macos_arm64: ${{ steps.release.outputs.sha_macos_arm64 }}
+            sha_macos_x64: ${{ steps.release.outputs.sha_macos_x64 }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: actions/download-artifact@v8
+              with:
+                  pattern: yoink-*
+                  path: build/release
+                  merge-multiple: true
+            - uses: hyperpuncher/release-notes@v1
+              id: notes
+            - name: create GitHub release
+              id: release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh release create "$GITHUB_REF_NAME" \
+                    build/release/yoink-*.tar.zst \
+                    --verify-tag \
+                    --title "$GITHUB_REF_NAME" \
+                    --notes-file "${{ steps.notes.outputs.path }}"
+                  for target in linux-x64 linux-arm64 macos-arm64 macos-x64; do
+                    sha=$(sha256sum "build/release/yoink-${target}.tar.zst" | cut -d" " -f1)
+                    echo "sha_${target//-/_}=${sha}" >> "$GITHUB_OUTPUT"
+                  done
+
+    aur:
+        needs: release
+        runs-on: ubuntu-26.04
+        container: archlinux:base-devel
+        timeout-minutes: 15
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - name: install tools
+              run: pacman -Syu --noconfirm --needed git openssh
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: prepare AUR packages
+              env:
+                  SHA_X86_64: ${{ needs.release.outputs.sha_linux_x64 }}
+                  SHA_AARCH64: ${{ needs.release.outputs.sha_linux_arm64 }}
+              run: |
+                  test -n "$SHA_X86_64" && test -n "$SHA_AARCH64"
+                  useradd --create-home builder
+                  mkdir -p build/aur
+                  chown -R builder:builder build/aur
+                  runuser -u builder -- bash scripts/prepare-aur.sh "${GITHUB_REF_NAME#v}" "$SHA_X86_64" "$SHA_AARCH64" build/aur
+            - name: publish AUR packages
+              env:
+                  AUR_KEY: ${{ secrets.AUR_KEY }}
+              run: |
+                  umask 077
+                  test -n "$AUR_KEY"
+                  printf '%s\n' "$AUR_KEY" > "$RUNNER_TEMP/aur_key"
+                  trap 'shred -u "$RUNNER_TEMP/aur_key"' EXIT
+                  export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/aur_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/.github/aur_known_hosts"
+                  for pkg in yoink-bin yoink-git; do
+                    dir="$RUNNER_TEMP/aur-$pkg"
+                    git -c init.defaultBranch=master clone --depth=1 --single-branch --no-tags "ssh://aur@aur.archlinux.org/$pkg.git" "$dir"
+                    cp "build/aur/$pkg/PKGBUILD" "build/aur/$pkg/.SRCINFO" "$dir/"
+                    git -C "$dir" config user.name hyperpuncher
+                    git -C "$dir" config user.email hyperpuncher@users.noreply.github.com
+                    git -C "$dir" add PKGBUILD .SRCINFO
+                    if ! git -C "$dir" diff --cached --quiet; then
+                      git -C "$dir" commit -m "chore: update $pkg for $GITHUB_REF_NAME"
+                      git -C "$dir" push origin HEAD:master
+                    fi
+                  done
+
+    homebrew:
+        needs: release
+        runs-on: ubuntu-slim
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: generate formula
+              env:
+                  SHA_MACOS_ARM64: ${{ needs.release.outputs.sha_macos_arm64 }}
+                  SHA_MACOS_X64: ${{ needs.release.outputs.sha_macos_x64 }}
+                  SHA_LINUX_ARM64: ${{ needs.release.outputs.sha_linux_arm64 }}
+                  SHA_LINUX_X64: ${{ needs.release.outputs.sha_linux_x64 }}
+              run: |
+                  for s in "$SHA_MACOS_ARM64" "$SHA_MACOS_X64" "$SHA_LINUX_ARM64" "$SHA_LINUX_X64"; do
+                    test -n "$s"
+                  done
+                  mkdir -p build/release
+                  sed -e "s/@VERSION@/${GITHUB_REF_NAME#v}/g" \
+                    -e "s/@SHA256_MACOS_ARM64@/$SHA_MACOS_ARM64/g" \
+                    -e "s/@SHA256_MACOS_X64@/$SHA_MACOS_X64/g" \
+                    -e "s/@SHA256_LINUX_ARM64@/$SHA_LINUX_ARM64/g" \
+                    -e "s/@SHA256_LINUX_X64@/$SHA_LINUX_X64/g" \
+                    packaging/homebrew/yoink.rb.in >build/release/yoink.rb
+            - name: publish formula
+              env:
+                  GH_TOKEN: ${{ secrets.GH_PAT }}
+              run: |
+                  test -n "$GH_TOKEN"
+                  gh auth setup-git --hostname github.com
+                  dir="$RUNNER_TEMP/homebrew-tap"
+                  git clone --depth=1 --single-branch --no-tags https://github.com/hyperpuncher/homebrew-tap.git "$dir"
+                  mkdir -p "$dir/Formula"
+                  cp build/release/yoink.rb "$dir/Formula/yoink.rb"
+                  git -C "$dir" config user.name hyperpuncher
+                  git -C "$dir" config user.email hyperpuncher@users.noreply.github.com
+                  git -C "$dir" add Formula/yoink.rb
+                  if ! git -C "$dir" diff --cached --quiet; then
+                    git -C "$dir" commit -m "chore: update yoink for $GITHUB_REF_NAME"
+                    git -C "$dir" push
+                  fi

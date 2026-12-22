@@ -1005,10 +1005,10 @@ is_direct_prose :: proc(doc: ^Document, id: Node_ID) -> bool {
 	}
 	buf: [200]u8
 	txt, ov := preview_text(doc, id, buf[:])
-	if !ov && len(txt) < 48 {
+	if !ov && (len(txt) < 48 || !has_sentence_punct(txt)) {
 		return false
 	}
-	if !has_sentence_punct(txt) || count_words(txt) < 10 {
+	if count_words(txt) < 10 {
 		return false
 	}
 	tb, lb := count_link_density(doc, id)

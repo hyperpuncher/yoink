@@ -118,9 +118,11 @@ ensure_blank_line :: proc(w: ^MD_Writer) {
 write_normalized_text :: proc(w: ^MD_Writer, text: string) {
 	i := 0
 	n := len(text)
+	prev: rune
 	for i < n {
 		c := text[i]
 		if c < 0x80 {
+			prev = 0
 			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' {
 				if strings.builder_len(w.buf) > 0 && w.newline_count == 0 {
 					w.pending_space = true
@@ -158,13 +160,14 @@ write_normalized_text :: proc(w: ^MD_Writer, text: string) {
 
 		// Non-ASCII UTF-8 span: decode one rune
 		for r in text[i:] {
-			if !w.sanitize || !is_forbidden_rune(r) {
+			if !w.sanitize || !should_strip_rune(r, prev) {
 				if w.pending_space && w.newline_count == 0 {
 					strings.write_byte(&w.buf, ' ')
 					w.pending_space = false
 				}
 				strings.write_rune(&w.buf, r)
 				w.newline_count = 0
+				prev = r
 			}
 			// Advance past this UTF-8 sequence
 			i += 1
@@ -273,6 +276,11 @@ emit_element :: proc(w: ^MD_Writer, id: Node_ID) {
 	case "blockquote":
 		emit_blockquote(w, id)
 
+	case "figcaption":
+		ensure_blank_line(w)
+		emit_wrapped_inline(w, id, "*")
+		ensure_blank_line(w)
+
 	case "ul":
 		emit_list(w, id, ordered = false)
 
@@ -314,7 +322,6 @@ emit_element :: proc(w: ^MD_Writer, id: Node_ID) {
 	     "hgroup",
 	     "dialog",
 	     "figure",
-	     "figcaption",
 	     "address",
 	     "details",
 	     "summary":
@@ -515,6 +522,25 @@ resolve_image_src :: proc(doc: ^Document, id: Node_ID) -> string {
 			}
 		}
 	}
+	if url := first_srcset_attr(doc, id); len(url) > 0 {
+		return url
+	}
+	if parent := doc.nodes[id].parent; parent != NO_NODE && doc.nodes[parent].tag == "picture" {
+		child := doc.nodes[parent].first_child
+		for child != NO_NODE {
+			if doc.nodes[child].kind == .Element && doc.nodes[child].tag == "source" {
+				if url := first_srcset_attr(doc, child); len(url) > 0 {
+					return url
+				}
+			}
+			child = doc.nodes[child].next
+		}
+	}
+	return ""
+}
+
+@(private = "file")
+first_srcset_attr :: proc(doc: ^Document, id: Node_ID) -> string {
 	@(rodata, static)
 	SRCSET_ATTRS := [?]string{"srcset", "data-srcset"}
 	for name in SRCSET_ATTRS {
@@ -779,9 +805,11 @@ collect_raw_text_walk :: proc(doc: ^Document, id: Node_ID, sanitize: bool, b: ^s
 		switch n.kind {
 		case .Text:
 			if sanitize {
+				prev: rune
 				for r in n.tag {
-					if !is_forbidden_rune(r) {
+					if !should_strip_rune(r, prev) {
 						strings.write_rune(b, r)
+						prev = r
 					}
 				}
 			} else {

@@ -1,6 +1,7 @@
 package yoink
 
 import "core:strings"
+import "core:unicode"
 
 // Remove noise tags, HTML comments, and CSS/ARIA-hidden elements in place.
 sanitize_dom :: proc(doc: ^Document, root: Node_ID) {
@@ -329,34 +330,42 @@ is_css_zero_value :: proc(val: string) -> bool {
 }
 
 // Strip zero-width Unicode chars and XML-incompatible control chars.
+// Preserves ZWNJ (U+200C) after Arabic/Persian/Indic letters where it is orthographic.
 strip_invisible_chars :: proc(input: string, allocator := context.allocator) -> string {
 	has_forbidden := false
+	prev: rune
 	for r in input {
-		if is_forbidden_rune(r) {
+		if should_strip_rune(r, prev) {
 			has_forbidden = true
 			break
 		}
+		prev = r
 	}
 	if !has_forbidden {
 		return strings.clone(input, allocator)
 	}
 	b := strings.builder_make(0, len(input), allocator)
+	prev = 0
 	for r in input {
-		if is_forbidden_rune(r) {
+		if should_strip_rune(r, prev) {
 			continue
 		}
 		strings.write_rune(&b, r)
+		prev = r
 	}
 	return strings.to_string(b)
 }
 
-is_forbidden_rune :: proc(r: rune) -> bool {
+should_strip_rune :: proc(r: rune, prev: rune = 0) -> bool {
+	if r == unicode.ZERO_WIDTH_NON_JOINER && prev >= 0x0600 && prev <= 0x1CFF {
+		return false
+	}
 	switch r {
-	case '\u200b',
-	     '\u200c',
-	     '\u200d',
+	case unicode.ZERO_WIDTH_SPACE,
+	     unicode.ZERO_WIDTH_NON_JOINER,
+	     unicode.ZERO_WIDTH_JOINER,
+	     unicode.WORD_JOINER,
 	     '\ufeff',
-	     '\u2060',
 	     '\u180e',
 	     0x00 ..=
 	     0x08,

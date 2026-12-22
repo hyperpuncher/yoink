@@ -87,10 +87,16 @@ extract_content :: proc(
 	}
 
 	sanitize := !opts.raw
+	effective_base := opts.base_url
+	if sanitize && opts.format == .md {
+		if base_href := find_base_href(&doc); len(base_href) > 0 {
+			effective_base = resolve_url(opts.base_url, base_href, context.temp_allocator)
+		}
+	}
 	if len(targets) == 1 && !(opts.frontmatter && opts.format == .md) {
 		switch opts.format {
 		case .md:
-			return node_to_markdown(&doc, targets[0], opts.base_url, sanitize, allocator), ""
+			return node_to_markdown(&doc, targets[0], effective_base, sanitize, allocator), ""
 		case .html:
 		}
 	}
@@ -116,7 +122,7 @@ extract_content :: proc(
 			chunk := node_to_markdown(
 				&doc,
 				target,
-				opts.base_url,
+				effective_base,
 				sanitize,
 				context.temp_allocator,
 			)
@@ -369,7 +375,17 @@ extract_metadata_walk :: proc(doc: ^Document, id: Node_ID, meta: ^[Meta_Field]st
 			if len(meta[.published]) > 0 {
 				return
 			}
-		case "script", "style", "template", "svg":
+		case "script":
+			if typ, ok := elem_attr(doc, id, "type"); ok {
+				media, _, _ := strings.partition(typ, ";")
+				if strings.equal_fold(strings.trim_space(media), "application/ld+json") {
+					if child := n.first_child; child != NO_NODE && doc.nodes[child].kind == .Text {
+						extract_jsonld_metadata(doc.nodes[child].tag, meta)
+					}
+				}
+			}
+			return
+		case "style", "template", "svg":
 			return
 		}
 	}
@@ -378,6 +394,136 @@ extract_metadata_walk :: proc(doc: ^Document, id: Node_ID, meta: ^[Meta_Field]st
 		extract_metadata_walk(doc, child, meta)
 		child = doc.nodes[child].next
 	}
+}
+
+@(private = "file")
+find_base_href :: proc(doc: ^Document) -> string {
+	head := find_first_tag(doc, doc_root(doc), "head")
+	if head == NO_NODE {
+		return ""
+	}
+	base := find_first_tag(doc, head, "base")
+	if base == NO_NODE {
+		return ""
+	}
+	href, _ := elem_attr(doc, base, "href")
+	return strings.trim_space(href)
+}
+
+@(private = "file")
+extract_jsonld_metadata :: proc(raw: string, meta: ^[Meta_Field]string) {
+	if len(meta[.title]) == 0 {
+		meta[.title] = json_find_string_field(raw, "\"headline\"")
+	}
+	if len(meta[.published]) == 0 {
+		meta[.published] = json_find_string_field(raw, "\"datePublished\"")
+	}
+	if len(meta[.description]) == 0 {
+		meta[.description] = json_find_string_field(raw, "\"description\"")
+	}
+	if len(meta[.author]) == 0 {
+		if v := json_find_author(raw); len(v) > 0 && !strings.contains(v, "://") {
+			meta[.author] = v
+		}
+	}
+}
+
+@(private = "file")
+json_find_author :: proc(raw: string) -> string {
+	val_idx := json_value_start(raw, "\"author\"")
+	if val_idx < 0 {
+		return ""
+	}
+	switch raw[val_idx] {
+	case '"':
+		return strings.trim_space(json_read_string(raw, val_idx, context.temp_allocator))
+	case '{', '[':
+		return json_find_string_field(raw[val_idx:], "\"name\"")
+	}
+	return ""
+}
+
+@(private = "file")
+json_find_string_field :: proc(raw: string, quoted_key: string) -> string {
+	rest := raw
+	for len(rest) > 0 {
+		val_idx := json_value_start(rest, quoted_key)
+		if val_idx < 0 {
+			return ""
+		}
+		if rest[val_idx] == '"' {
+			return strings.trim_space(json_read_string(rest, val_idx, context.temp_allocator))
+		}
+		rest = rest[val_idx:]
+	}
+	return ""
+}
+
+@(private = "file")
+skip_json_ws :: proc(s: string, i: int) -> int {
+	idx := i
+	for idx < len(s) {
+		switch s[idx] {
+		case ' ', '\t', '\n', '\r':
+			idx += 1
+		case:
+			return idx
+		}
+	}
+	return idx
+}
+
+@(private = "file")
+json_value_start :: proc(s: string, quoted_key: string) -> int {
+	offset := 0
+	for offset < len(s) {
+		pos := strings.index(s[offset:], quoted_key)
+		if pos < 0 {
+			return -1
+		}
+		i := skip_json_ws(s, offset + pos + len(quoted_key))
+		if i < len(s) && s[i] == ':' {
+			if val := skip_json_ws(s, i + 1); val < len(s) {
+				return val
+			}
+		}
+		offset += pos + len(quoted_key)
+	}
+	return -1
+}
+
+@(private = "file")
+json_read_string :: proc(s: string, start: int, allocator := context.allocator) -> string {
+	if start >= len(s) || s[start] != '"' {
+		return ""
+	}
+	rest := s[start + 1:]
+	if rel := strings.index_any(rest, "\"\\"); rel >= 0 && rest[rel] == '"' {
+		return rest[:rel]
+	}
+	b := strings.builder_make(0, 64, allocator)
+	j := start + 1
+	for j < len(s) && s[j] != '"' {
+		if s[j] == '\\' && j + 1 < len(s) {
+			j += 1
+			switch s[j] {
+			case '"', '\\', '/':
+				strings.write_byte(&b, s[j])
+			case 'n':
+				strings.write_byte(&b, '\n')
+			case 'r':
+				strings.write_byte(&b, '\r')
+			case 't':
+				strings.write_byte(&b, '\t')
+			case:
+				strings.write_byte(&b, s[j])
+			}
+		} else {
+			strings.write_byte(&b, s[j])
+		}
+		j += 1
+	}
+	return strings.to_string(b)
 }
 
 @(private = "file")

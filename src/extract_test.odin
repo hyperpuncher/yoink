@@ -100,6 +100,7 @@ test_markdown_formatting_and_urls :: proc(t: ^testing.T) {
 		"<p>Hello <strong>world</strong> and <em>Odin</em> with <code>fmt.println</code>.</p>" +
 		"<p><a href='/docs/start'>Docs | Start</a><a href='next.html'>Next</a> <a href='javascript:void(0)'>NoJS</a></p>" +
 		"<p><img src='/logo.png' alt='Logo'><img src='/spacer.gif' alt=''><img src='data:image/gif;base64,AA==' data-src='/lazy.jpg' alt='Lazy'><img srcset='/small.png 1x, /big.png 2x' alt='Srcset'></p>" +
+		"<figure><picture><source srcset='/hero.webp 1x'><img src='data:image/gif;base64,AA==' alt='Hero'></picture><figcaption>Figure caption</figcaption></figure>" +
 		"<blockquote><p>Quoted line</p></blockquote>" +
 		"<pre><code class='language-odin'>main :: proc() {\n\treturn\n}</code></pre>" +
 		"<ul><li>Alpha</li><li>Beta<ol><li>Sub 1</li><li>Sub 2</li></ol></li></ul>" +
@@ -132,6 +133,8 @@ test_markdown_formatting_and_urls :: proc(t: ^testing.T) {
 	testing.expect(t, !strings.contains(out, "spacer.gif"))
 	testing.expect(t, strings.contains(out, "![Lazy](https://example.com/lazy.jpg)"))
 	testing.expect(t, strings.contains(out, "![Srcset](https://example.com/small.png)"))
+	testing.expect(t, strings.contains(out, "![Hero](https://example.com/hero.webp)"))
+	testing.expect(t, strings.contains(out, "*Figure caption*"))
 	testing.expect(t, strings.contains(out, "> Quoted line"))
 	testing.expect(t, strings.contains(out, "```odin\nmain :: proc()"))
 	testing.expect(t, strings.contains(out, "- Alpha"))
@@ -453,4 +456,19 @@ test_frontmatter_opt_in :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(with_fm, "site: Example\n"))
 	testing.expect(t, strings.contains(with_fm, "url: \"https://example.com/p\"\n"))
 	testing.expect(t, strings.contains(with_fm, "---\n\n# Hello"))
+
+	// JSON-LD metadata fallback, <base href>, and Persian ZWNJ preservation
+	ld_html := `<html><head><base href="/sub/"><script type="application/ld+json">{"headline":"LD Title","datePublished":"2026-03-04","author":{"name":"Ali"}}</script></head><body><main><p>می‌شود a‌b <a href="page.html">Link</a></p></main></body></html>`
+	ld_out, err3 := extract_content(
+		ld_html,
+		Extract_Options{format = .md, base_url = "https://example.com/", frontmatter = true},
+	)
+	defer delete(ld_out)
+	defer delete(err3)
+	testing.expect_value(t, err3, "")
+	testing.expect(t, strings.contains(ld_out, "title: LD Title\n"))
+	testing.expect(t, strings.contains(ld_out, "author: Ali\n"))
+	testing.expect(t, strings.contains(ld_out, "published: 2026-03-04\n"))
+	testing.expect(t, strings.contains(ld_out, "[Link](https://example.com/sub/page.html)"))
+	testing.expect(t, strings.contains(ld_out, "می\u200cشود ab"))
 }

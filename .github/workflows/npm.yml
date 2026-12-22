@@ -1,0 +1,45 @@
+name: publish npm package
+
+on:
+    # The release workflow dispatches this run: npm trusts only this file.
+    workflow_dispatch:
+        inputs:
+            tag:
+                description: Existing release tag to publish
+                required: true
+                type: string
+
+permissions:
+    contents: read
+    id-token: write
+
+concurrency:
+    group: npm
+    cancel-in-progress: false
+
+jobs:
+    publish:
+        runs-on: ubuntu-slim
+        env:
+            GH_TOKEN: ${{ github.token }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ inputs.tag }}
+                  persist-credentials: false
+
+            - name: download yoink.wasm from release
+              env:
+                  TAG: ${{ inputs.tag }}
+              run: gh release download "$TAG" -p yoink.wasm -D wasm
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 26
+
+            - name: publish package
+              env:
+                  TAG: ${{ inputs.tag }}
+              run: |
+                  npm version "${TAG#v}" --no-git-tag-version --allow-same-version
+                  npm publish --access public

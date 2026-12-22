@@ -1,0 +1,12 @@
+{
+	"compilerOptions": {
+		"target": "ESNext",
+		"module": "ESNext",
+		"lib": ["ESNext", "DOM"],
+		"allowJs": true,
+		"checkJs": false,
+		"strict": true,
+		"noEmit": true
+	},
+	"include": ["*.js", "*.d.ts"]
+}

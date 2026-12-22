@@ -6,4 +6,4 @@ compatibility: Requires yoink
 
 `yoink <url>... [options]`: prints sanitized Markdown to stdout (strips scripts, styles, hidden elements, zero-width/control chars; scopes to `<main>`; passes `text/markdown` through directly).
 
-flags: `-s, --select <css>`, `-o, --output <path>`, `--out-dir <dir>`, `-f, --format md|html`, `-c, --concurrency <n>`, `--timeout <secs>`, `--proxy <url>`, `--full`, `--raw`
+flags: `-s, --select <css>`, `-o, --output <path>`, `--out-dir <dir>`, `-f, --format md|html`, `-c, --concurrency <n>`, `--timeout <secs>`, `--proxy <url>`, `--article`, `--full`, `--raw`

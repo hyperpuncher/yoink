@@ -12,17 +12,23 @@ default:
 
 fmt:
 	odinfmt -w .
-	bun fmt .github
+	bun fmt .github wasm package.json README.md skills
 
 check:
 	odin check src -vet -vet-cast -strict-style
 	odin check src -vet -vet-cast -strict-style -target:darwin_arm64
 	odin check src -vet -vet-cast -strict-style -target:windows_amd64
+	odin check src -vet -vet-cast -strict-style -target:freestanding_wasm32 -no-entry-point
+	if command -v bun >/dev/null 2>&1; then bun lint --type-aware --type-check --max-warnings 0 wasm/yoink.js wasm/yoink.d.ts; fi
 
 check-packaging:
 	shellcheck -s bash -e SC2034,SC2154,SC2164 packaging/aur/yoink-git/PKGBUILD
 	(cd packaging/aur/yoink-git && makepkg --printsrcinfo >/dev/null)
 	actionlint
+	for f in $(sed -n '/^USAGE ::/,/^`/p' src/main.odin | rg -o -- '--[a-z-]+' | rg -v '^--help$' | sort -u); do \
+		rg -q -- "$f" README.md || { echo "missing $f in README.md" >&2; exit 1; }; \
+		rg -q -- "$f" skills/yoink/SKILL.md || { echo "missing $f in skills/yoink/SKILL.md" >&2; exit 1; }; \
+	done
 
 test:
 	mkdir -p build
@@ -37,6 +43,9 @@ bundle: (build "release")
 	mkdir -p build/release
 	{{tar_cmd}} -cf "build/release/yoink-{{os()}}-{{pkg_arch}}.{{archive_ext}}" -C build "yoink{{exe}}" -C .. LICENSE
 	ls -lh "build/release/yoink-{{os()}}-{{pkg_arch}}.{{archive_ext}}"
+
+wasm profile="speed":
+	odin build src -target:freestanding_wasm32 -no-entry-point -o:{{profile}} -no-bounds-check -out:wasm/yoink.wasm
 
 dev *args: build
 	./build/yoink{{exe}} {{args}}

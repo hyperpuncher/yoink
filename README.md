@@ -6,7 +6,8 @@ url > md cli
 
 - 624 KB binary, zero third-party dependencies (links only `libcurl` + `libc`)
 - strips scripts, styles, hidden elements, zero-width chars, and control chars by default
-- scopes to `<main>` automatically, with optional CSS selector filtering
+- scopes to `<main>` automatically, with optional `--article` and CSS selector filtering
+- compiles to freestanding `wasm32` (zero host imports) for Bun, Node, Deno, Workers, and browsers
 - passes `text/markdown` responses through directly
 - fetches multiple URLs concurrently over multiplexed HTTP/2
 
@@ -85,6 +86,7 @@ yoink https://example.com/a https://example.com/b --out-dir ./pages -c 8
 | `-c, --concurrency <n>`   | max parallel transfers for multiple URLs (default: `8`) |
 | `--timeout <secs>`        | request timeout in seconds (default: `30`)              |
 | `--proxy <url>`           | HTTP or SOCKS proxy URL                                 |
+| `--article`               | prefer `<article>` and strip nav/aside/footer/header    |
 | `--full`                  | extract full `<body>` instead of `<main>`               |
 | `--raw`                   | disable default sanitization                            |
 
@@ -92,6 +94,21 @@ yoink https://example.com/a https://example.com/b --out-dir ./pages -c 8
 
 ```sh
 bunx skills add -g hyperpuncher/yoink
+```
+
+## wasm / npm
+
+```sh
+bun add @hyperpuncher/yoink
+```
+
+`436 KB` (`145 KB` gzip) freestanding `wasm32` module with zero host imports
+
+```ts
+import { loadYoink } from "@hyperpuncher/yoink";
+
+const yoink = await loadYoink();
+const md = yoink.extract(html, { baseUrl: "https://example.com", article: true });
 ```
 
 ## built with
@@ -107,5 +124,6 @@ bunx skills add -g hyperpuncher/yoink
 just check
 just test
 just build release
+just wasm
 just bundle
 ```

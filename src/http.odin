@@ -1,3 +1,4 @@
+#+build !freestanding
 package yoink
 
 import "base:runtime"

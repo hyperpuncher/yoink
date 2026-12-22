@@ -1,3 +1,4 @@
+#+build !freestanding
 package yoink
 
 import "core:fmt"
@@ -19,6 +20,7 @@ CLI_Options :: struct {
 	concurrency:     int,
 	proxy:           string,
 	full:            bool,
+	article:         bool,
 	raw:             bool,
 	show_help:       bool,
 }
@@ -35,6 +37,7 @@ Options:
 	    --timeout <secs>      Request timeout in seconds (default: 30)
 	    --proxy <url>         HTTP or SOCKS proxy URL
 	    --full                Extract full <body> instead of <main> fallback
+	    --article             Prefer <article> and strip nav/aside/footer/header chrome
 	    --raw                 Disable default AI sanitization
 	-h, --help                Show this help message
 `
@@ -67,6 +70,11 @@ parse_args :: proc(
 		}
 		if arg == "--full" {
 			opts.full = true
+			i += 1
+			continue
+		}
+		if arg == "--article" {
+			opts.article = true
 			i += 1
 			continue
 		}
@@ -303,6 +311,7 @@ make_extract_options :: proc(opts: CLI_Options, res: HTTP_Response) -> Extract_O
 		base_url = res.final_url,
 		content_type = res.content_type,
 		full = opts.full,
+		article = opts.article,
 		raw = opts.raw,
 	}
 }

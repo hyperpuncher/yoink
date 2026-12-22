@@ -20,7 +20,7 @@ jobs:
         runs-on: ubuntu-slim
         permissions:
             contents: write
-            actions: read
+            actions: write
         steps:
             - uses: actions/checkout@v7
               with:
@@ -41,9 +41,15 @@ jobs:
                   gh release create "$GITHUB_REF_NAME" \
                     build/release/yoink-*.tar.zst \
                     build/release/yoink-*.zip \
+                    build/release/yoink.wasm \
                     --verify-tag \
                     --title "$GITHUB_REF_NAME" \
                     --notes-file "${{ steps.notes.outputs.path }}"
+            # npm trusts only npm.yml, so npm.yml must start its own run.
+            - name: dispatch npm publish
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: gh workflow run npm.yml --ref "$GITHUB_REF_NAME" -f tag="$GITHUB_REF_NAME"
 
     aur:
         needs: release

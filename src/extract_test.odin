@@ -1,3 +1,4 @@
+#+build !freestanding
 package yoink
 
 import "core:strings"
@@ -330,4 +331,66 @@ test_resolve_url_and_nested_layout_table :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(out, "Story 1"))
 	testing.expect(t, strings.contains(out, "Story 2"))
 	testing.expect(t, len(out) < 100)
+}
+
+@(test)
+test_article_mode :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	long_body := strings.repeat(
+		"Article body sentence with real content. ",
+		5,
+		context.temp_allocator,
+	)
+	html := strings.concatenate(
+		{
+			"<body><main><nav>Sidebar TOC</nav><article><header><h1>Post Title</h1></header><p>",
+			long_body,
+			"</p><aside>Related links</aside><footer>Share</footer></article></main></body>",
+		},
+		context.temp_allocator,
+	)
+
+	out, err := extract_content(html, Extract_Options{format = .md, article = true})
+	defer delete(out)
+	defer delete(err)
+	testing.expect_value(t, err, "")
+	testing.expect(t, strings.contains(out, "# Post Title"))
+	testing.expect(t, strings.contains(out, "Article body sentence"))
+	testing.expect(t, !strings.contains(out, "Sidebar TOC"))
+	testing.expect(t, !strings.contains(out, "Related links"))
+	testing.expect(t, !strings.contains(out, "Share"))
+
+	// Multi-article index page must keep <main> instead of dropping later posts
+	multi_html := strings.concatenate(
+		{
+			"<body><main><article><p>First ",
+			long_body,
+			"</p></article><article><p>Second ",
+			long_body,
+			"</p></article></main></body>",
+		},
+		context.temp_allocator,
+	)
+	multi_out, multi_err := extract_content(
+		multi_html,
+		Extract_Options{format = .md, article = true},
+	)
+	defer delete(multi_out)
+	defer delete(multi_err)
+	testing.expect_value(t, multi_err, "")
+	testing.expect(t, strings.contains(multi_out, "First"))
+	testing.expect(t, strings.contains(multi_out, "Second"))
+}
+
+@(test)
+test_pre_code_line_wrappers :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	html := "<body><pre><code class=\"language-sh\"><span class=\"doc-code-line\"># first</span><span class=\"doc-code-line\">npm i defuddle</span></code></pre></body>"
+	out, err := extract_content(html, Extract_Options{format = .md})
+	defer delete(out)
+	defer delete(err)
+	testing.expect_value(t, err, "")
+	testing.expect(t, strings.contains(out, "# first\nnpm i defuddle\n"))
 }

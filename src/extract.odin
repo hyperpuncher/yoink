@@ -16,6 +16,7 @@ Extract_Options :: struct {
 	base_url:     string,
 	content_type: string,
 	full:         bool,
+	article:      bool,
 	raw:          bool,
 }
 
@@ -67,6 +68,14 @@ extract_content :: proc(
 					target = main_node
 				}
 			}
+			if opts.article {
+				if art, count := find_single_article(&doc, target); count == 1 {
+					target = art
+				}
+			}
+		}
+		if opts.article && !opts.raw {
+			strip_article_chrome(&doc, target)
 		}
 		single_target[0] = target
 		targets = single_target[:]
@@ -190,6 +199,78 @@ count_text_bytes_bounded :: proc(doc: ^Document, id: Node_ID, limit: int, count:
 			child = doc.nodes[child].next
 		}
 	case .Comment:
+	}
+	return false
+}
+
+@(private = "file")
+find_single_article :: proc(doc: ^Document, id: Node_ID) -> (found: Node_ID, count: int) {
+	found = NO_NODE
+	find_articles_walk(doc, id, &found, &count)
+	return found, count
+}
+
+@(private = "file")
+find_articles_walk :: proc(doc: ^Document, id: Node_ID, found: ^Node_ID, count: ^int) {
+	if id == NO_NODE || count^ > 1 {
+		return
+	}
+	n := &doc.nodes[id]
+	if n.kind == .Element && n.tag == "article" {
+		if has_at_least_text_bytes(doc, id, MAIN_MIN_TEXT_BYTES) {
+			found^ = id
+			count^ += 1
+		}
+		return
+	}
+	child := n.first_child
+	for child != NO_NODE {
+		find_articles_walk(doc, child, found, count)
+		if count^ > 1 {
+			return
+		}
+		child = doc.nodes[child].next
+	}
+}
+
+@(private = "file")
+strip_article_chrome :: proc(doc: ^Document, root: Node_ID) {
+	if root == NO_NODE {
+		return
+	}
+	child := doc.nodes[root].first_child
+	for child != NO_NODE {
+		next := doc.nodes[child].next
+		if doc.nodes[child].kind == .Element {
+			if is_article_chrome(doc, child) {
+				node_remove(doc, child)
+			} else {
+				strip_article_chrome(doc, child)
+			}
+		}
+		child = next
+	}
+}
+
+@(private = "file")
+is_article_chrome :: proc(doc: ^Document, id: Node_ID) -> bool {
+	n := &doc.nodes[id]
+	switch n.tag {
+	case "nav", "aside", "footer", "form", "button":
+		return true
+	case "header":
+		return find_first_tag(doc, id, "h1") == NO_NODE
+	}
+	if role, ok := elem_attr(doc, id, "role"); ok {
+		r := strings.trim_space(role)
+		if strings.equal_fold(r, "navigation") ||
+		   strings.equal_fold(r, "banner") ||
+		   strings.equal_fold(r, "complementary") ||
+		   strings.equal_fold(r, "contentinfo") ||
+		   strings.equal_fold(r, "search") ||
+		   strings.equal_fold(r, "dialog") {
+			return true
+		}
 	}
 	return false
 }

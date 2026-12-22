@@ -750,12 +750,41 @@ collect_raw_text_walk :: proc(doc: ^Document, id: Node_ID, sanitize: bool, b: ^s
 			if n.tag == "br" {
 				strings.write_byte(b, '\n')
 			} else if n.tag != "script" && n.tag != "style" {
+				is_line := is_code_line_element(doc, child)
 				collect_raw_text_walk(doc, child, sanitize, b)
+				if is_line &&
+				   n.next != NO_NODE &&
+				   len(b.buf) > 0 &&
+				   b.buf[len(b.buf) - 1] != '\n' {
+					strings.write_byte(b, '\n')
+				}
 			}
 		case .Comment, .Document:
 		}
 		child = n.next
 	}
+}
+
+@(private = "file")
+is_code_line_element :: proc(doc: ^Document, id: Node_ID) -> bool {
+	tag := doc.nodes[id].tag
+	switch tag {
+	case "div", "p", "li", "tr":
+		return true
+	case "span":
+		cls, ok := elem_attr(doc, id, "class")
+		if !ok {
+			return false
+		}
+		it := cls
+		for tok in strings.fields_iterator(&it) {
+			switch tok {
+			case "line", "code-line", "doc-code-line", "cl":
+				return true
+			}
+		}
+	}
+	return false
 }
 
 @(private = "file")

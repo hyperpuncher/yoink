@@ -48,7 +48,8 @@ export async function loadYoink(wasmSource) {
 				(opts.format === "html" ? 1 : 0) |
 				(opts.full ? 2 : 0) |
 				(opts.raw ? 4 : 0) |
-				(opts.article ? 8 : 0);
+				(opts.article ? 8 : 0) |
+				(opts.frontmatter ? 16 : 0);
 
 			const rc = ex.yoink_extract(
 				hPtr,

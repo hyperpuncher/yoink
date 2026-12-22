@@ -28,7 +28,7 @@ jobs:
                   persist-credentials: false
             - uses: actions/download-artifact@v8
               with:
-                  pattern: yoink-*
+                  pattern: yoink*
                   path: build/release
                   merge-multiple: true
                   skip-decompress: true

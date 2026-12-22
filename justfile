@@ -36,9 +36,11 @@ test:
 
 build profile="dev":
 	mkdir -p build
-	odin build src -out:build/yoink{{exe}} {{ if profile == "dev" { "-debug" } else if profile == "release" { "-o:speed -no-bounds-check" } else { error("unsupported profile: " + profile) } }}
+	ver="${GITHUB_REF_NAME:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"; \
+	odin build src -define:VERSION="${ver#v}" -out:build/yoink{{exe}} {{ if profile == "dev" { "-debug" } else if profile == "release" { "-o:speed -no-bounds-check" } else { error("unsupported profile: " + profile) } }}
 
 bundle: (build "release")
+	./build/yoink{{exe}} --version >/dev/null
 	./build/yoink{{exe}} --help >/dev/null
 	mkdir -p build/release
 	{{tar_cmd}} -cf "build/release/yoink-{{os()}}-{{pkg_arch}}.{{archive_ext}}" -C build "yoink{{exe}}" -C .. LICENSE

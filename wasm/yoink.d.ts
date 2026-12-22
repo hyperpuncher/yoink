@@ -5,6 +5,7 @@ export interface ExtractOptions {
 	format?: "md" | "html";
 	full?: boolean;
 	article?: boolean;
+	frontmatter?: boolean;
 	raw?: boolean;
 }
 

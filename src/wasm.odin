@@ -7,10 +7,11 @@ import "core:mem/virtual"
 
 @(private = "file")
 WASM_Flag :: enum u32 {
-	HTML    = 0,
-	Full    = 1,
-	Raw     = 2,
-	Article = 3,
+	HTML        = 0,
+	Full        = 1,
+	Raw         = 2,
+	Article     = 3,
+	Frontmatter = 4,
 }
 
 @(private = "file")
@@ -93,6 +94,7 @@ yoink_extract :: proc "c" (
 		content_type = str_from_parts(ct_ptr, ct_len),
 		full         = .Full in flags,
 		article      = .Article in flags,
+		frontmatter  = .Frontmatter in flags,
 		raw          = .Raw in flags,
 	}
 

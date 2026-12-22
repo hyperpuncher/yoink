@@ -486,14 +486,13 @@ emit_link :: proc(w: ^MD_Writer, id: Node_ID) {
 
 @(private = "file")
 emit_image :: proc(w: ^MD_Writer, id: Node_ID) {
-	src, has_src := elem_attr(w.doc, id, "src")
-	src = strings.trim_space(src)
-	if !has_src || len(src) == 0 || has_prefix_fold(src, "data:") {
-		return
-	}
 	alt, _ := elem_attr(w.doc, id, "alt")
 	alt = strings.trim_space(alt)
 	if len(alt) == 0 {
+		return
+	}
+	src := resolve_image_src(w.doc, id)
+	if len(src) == 0 {
 		return
 	}
 	resolved := resolve_url(w.base_url, src, context.temp_allocator)
@@ -502,6 +501,49 @@ emit_image :: proc(w: ^MD_Writer, id: Node_ID) {
 	write_raw(w, "](")
 	write_raw(w, resolved)
 	write_raw(w, ")")
+}
+
+@(private = "file")
+resolve_image_src :: proc(doc: ^Document, id: Node_ID) -> string {
+	@(rodata, static)
+	SRC_ATTRS := [?]string{"src", "data-src", "data-original", "data-lazy-src"}
+	for name in SRC_ATTRS {
+		if val, ok := elem_attr(doc, id, name); ok {
+			if trimmed := strings.trim_space(val);
+			   len(trimmed) > 0 && !has_prefix_fold(trimmed, "data:") {
+				return trimmed
+			}
+		}
+	}
+	@(rodata, static)
+	SRCSET_ATTRS := [?]string{"srcset", "data-srcset"}
+	for name in SRCSET_ATTRS {
+		if val, ok := elem_attr(doc, id, name); ok {
+			if first := first_srcset_url(val); len(first) > 0 {
+				return first
+			}
+		}
+	}
+	return ""
+}
+
+@(private = "file")
+first_srcset_url :: proc(srcset: string) -> string {
+	rest := srcset
+	for part in strings.split_iterator(&rest, ",") {
+		trimmed := strings.trim_space(part)
+		if len(trimmed) == 0 {
+			continue
+		}
+		url := trimmed
+		if sp := strings.index_any(trimmed, " \t\n\r"); sp >= 0 {
+			url = trimmed[:sp]
+		}
+		if len(url) > 0 && !has_prefix_fold(url, "data:") {
+			return url
+		}
+	}
+	return ""
 }
 
 @(private = "file")
@@ -718,7 +760,6 @@ collect_table_rows :: proc(
 	}
 }
 
-@(private = "file")
 collect_raw_text :: proc(
 	doc: ^Document,
 	id: Node_ID,
@@ -749,7 +790,9 @@ collect_raw_text_walk :: proc(doc: ^Document, id: Node_ID, sanitize: bool, b: ^s
 		case .Element:
 			if n.tag == "br" {
 				strings.write_byte(b, '\n')
-			} else if n.tag != "script" && n.tag != "style" {
+			} else if n.tag != "script" &&
+			   n.tag != "style" &&
+			   !is_code_gutter_element(doc, child) {
 				is_line := is_code_line_element(doc, child)
 				collect_raw_text_walk(doc, child, sanitize, b)
 				if is_line &&
@@ -763,6 +806,58 @@ collect_raw_text_walk :: proc(doc: ^Document, id: Node_ID, sanitize: bool, b: ^s
 		}
 		child = n.next
 	}
+}
+
+@(private = "file")
+is_code_gutter_element :: proc(doc: ^Document, id: Node_ID) -> bool {
+	if ah, ok := elem_attr(doc, id, "aria-hidden");
+	   ok && strings.equal_fold(strings.trim_space(ah), "true") {
+		return true
+	}
+	if style, ok := elem_attr(doc, id, "style"); ok && style_has_user_select_none(style) {
+		return true
+	}
+	cls, ok := elem_attr(doc, id, "class")
+	if !ok {
+		return false
+	}
+	it := cls
+	for tok in strings.fields_iterator(&it) {
+		switch tok {
+		case "ln",
+		     "lnt",
+		     "lineno",
+		     "linenos",
+		     "linenumber",
+		     "line-number",
+		     "line-numbers-rows",
+		     "hljs-ln-numbers",
+		     "react-syntax-highlighter-line-number",
+		     "rouge-gutter",
+		     "gutter":
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+style_has_user_select_none :: proc(style: string) -> bool {
+	rest := style
+	for decl in strings.split_iterator(&rest, ";") {
+		prop, sep, val := strings.partition(decl, ":")
+		if len(sep) == 0 {
+			continue
+		}
+		prop = strings.trim_space(prop)
+		if strings.equal_fold(prop, "user-select") ||
+		   strings.equal_fold(prop, "-webkit-user-select") {
+			if strings.equal_fold(strings.trim_space(val), "none") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 @(private = "file")

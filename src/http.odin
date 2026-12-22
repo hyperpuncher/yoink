@@ -8,11 +8,13 @@ import "core:strings"
 import "vendor:curl"
 
 DEFAULT_USER_AGENT :: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+MAX_RESPONSE_BYTES :: 50 * 1024 * 1024
 
 HTTP_Options :: struct {
 	timeout_secs: int,
 	proxy:        string,
 	concurrency:  int,
+	headers:      []string,
 }
 
 HTTP_Response :: struct {
@@ -55,8 +57,9 @@ build_accept_encoding :: proc(features: c.int, allocator := context.allocator) -
 
 @(private = "file")
 Write_Ctx :: struct {
-	body: ^[dynamic]u8,
-	ctx:  runtime.Context,
+	body:      ^[dynamic]u8,
+	ctx:       runtime.Context,
+	too_large: bool,
 }
 
 @(private = "file")
@@ -72,18 +75,30 @@ curl_write_cb :: proc "c" (
 	}
 	wc := (^Write_Ctx)(userdata)
 	context = wc.ctx
+	if len(wc.body^) + int(total) > MAX_RESPONSE_BYTES {
+		wc.too_large = true
+		return 0
+	}
 	append(wc.body, ..ptr[:total])
 	return total
 }
 
 @(private = "file")
-make_default_headers :: proc() -> ^curl.slist {
+make_request_headers :: proc(extra: []string) -> ^curl.slist {
 	headers: ^curl.slist
 	headers = curl.slist_append(
 		headers,
 		"Accept: text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.8, */*;q=0.5",
 	)
 	headers = curl.slist_append(headers, "Accept-Language: en-US,en;q=0.9")
+	for h in extra {
+		if len(h) > 0 {
+			headers = curl.slist_append(
+				headers,
+				strings.clone_to_cstring(h, context.temp_allocator),
+			)
+		}
+	}
 	return headers
 }
 
@@ -124,6 +139,7 @@ configure_easy_handle :: proc(
 		curl.easy_setopt(handle, .PROXY, proxy_c)
 	}
 
+	curl.easy_setopt(handle, .MAXFILESIZE_LARGE, curl.off_t(MAX_RESPONSE_BYTES))
 	curl.easy_setopt(handle, .WRITEFUNCTION, curl_write_cb)
 	curl.easy_setopt(handle, .WRITEDATA, wc)
 }
@@ -133,9 +149,14 @@ finalize_easy_response :: proc(
 	handle: ^curl.CURL,
 	url: string,
 	code: curl.code,
+	too_large: bool,
 	res: ^HTTP_Response,
 	allocator := context.allocator,
 ) {
+	if too_large || code == .E_FILESIZE_EXCEEDED {
+		res.err_msg = strings.clone("response exceeds 50 MB limit", allocator)
+		return
+	}
 	if code != .E_OK {
 		msg := string(curl.easy_strerror(code))
 		res.err_msg = fmt.aprintf("request failed: %s", msg, allocator = allocator)
@@ -182,7 +203,7 @@ http_get :: proc(
 	}
 	defer curl.easy_cleanup(handle)
 
-	headers := make_default_headers()
+	headers := make_request_headers(opts.headers)
 	defer curl.slist_free_all(headers)
 
 	res.body = make([dynamic]u8, 0, 16 * 1024, allocator)
@@ -193,7 +214,7 @@ http_get :: proc(
 	configure_easy_handle(handle, url, opts, headers, preferred_encoding_cstring(), &wc)
 
 	code := curl.easy_perform(handle)
-	finalize_easy_response(handle, url, code, &res, allocator)
+	finalize_easy_response(handle, url, code, wc.too_large, &res, allocator)
 	if len(res.err_msg) > 0 {
 		err := res.err_msg
 		res.err_msg = ""
@@ -232,7 +253,7 @@ http_get_batch :: proc(
 	curl.multi_setopt(multi, .MAX_TOTAL_CONNECTIONS, c.long(concurrency))
 	curl.multi_setopt(multi, .MAX_HOST_CONNECTIONS, c.long(concurrency))
 
-	headers := make_default_headers()
+	headers := make_request_headers(opts.headers)
 	defer curl.slist_free_all(headers)
 	enc_c := preferred_encoding_cstring()
 
@@ -291,7 +312,14 @@ http_get_batch :: proc(
 			curl.easy_getinfo(h, .PRIVATE, &priv)
 			idx := int(uintptr(priv))
 
-			finalize_easy_response(h, urls[idx], msg.data.result, &results[idx], allocator)
+			finalize_easy_response(
+				h,
+				urls[idx],
+				msg.data.result,
+				wctxs[idx].too_large,
+				&results[idx],
+				allocator,
+			)
 			curl.multi_remove_handle(multi, h)
 			curl.easy_cleanup(h)
 			in_flight -= 1

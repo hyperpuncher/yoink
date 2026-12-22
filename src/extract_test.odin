@@ -99,7 +99,7 @@ test_markdown_formatting_and_urls :: proc(t: ^testing.T) {
 		"<h1>Title<a href='#title'>#</a></h1>" +
 		"<p>Hello <strong>world</strong> and <em>Odin</em> with <code>fmt.println</code>.</p>" +
 		"<p><a href='/docs/start'>Docs | Start</a><a href='next.html'>Next</a> <a href='javascript:void(0)'>NoJS</a></p>" +
-		"<p><img src='/logo.png' alt='Logo'><img src='/spacer.gif' alt=''></p>" +
+		"<p><img src='/logo.png' alt='Logo'><img src='/spacer.gif' alt=''><img src='data:image/gif;base64,AA==' data-src='/lazy.jpg' alt='Lazy'><img srcset='/small.png 1x, /big.png 2x' alt='Srcset'></p>" +
 		"<blockquote><p>Quoted line</p></blockquote>" +
 		"<pre><code class='language-odin'>main :: proc() {\n\treturn\n}</code></pre>" +
 		"<ul><li>Alpha</li><li>Beta<ol><li>Sub 1</li><li>Sub 2</li></ol></li></ul>" +
@@ -130,6 +130,8 @@ test_markdown_formatting_and_urls :: proc(t: ^testing.T) {
 	testing.expect(t, !strings.contains(out, "javascript:"))
 	testing.expect(t, strings.contains(out, "![Logo](https://example.com/logo.png)"))
 	testing.expect(t, !strings.contains(out, "spacer.gif"))
+	testing.expect(t, strings.contains(out, "![Lazy](https://example.com/lazy.jpg)"))
+	testing.expect(t, strings.contains(out, "![Srcset](https://example.com/small.png)"))
 	testing.expect(t, strings.contains(out, "> Quoted line"))
 	testing.expect(t, strings.contains(out, "```odin\nmain :: proc()"))
 	testing.expect(t, strings.contains(out, "- Alpha"))
@@ -190,29 +192,57 @@ test_parse_args_and_paths :: proc(t: ^testing.T) {
 	opts, err := parse_args(
 		{
 			"yoink",
-			"https://example.com",
+			"-",
 			"-s",
 			"article",
 			"-o",
 			"out.html",
+			"-H",
+			"Authorization: Bearer tok",
+			"--header=X-Test: 1",
+			"--base-url",
+			"https://example.com/docs/",
 			"--timeout=15",
 			"--raw",
 		},
 	)
 	defer delete(opts.urls)
+	defer delete(opts.headers)
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, len(opts.urls), 1)
-	testing.expect_value(t, opts.urls[0], "https://example.com")
+	testing.expect_value(t, opts.urls[0], "-")
+	testing.expect_value(t, len(opts.headers), 2)
+	testing.expect_value(t, opts.headers[0], "Authorization: Bearer tok")
+	testing.expect_value(t, opts.headers[1], "X-Test: 1")
+	testing.expect_value(t, opts.base_url, "https://example.com/docs/")
 	testing.expect_value(t, opts.selector, "article")
 	testing.expect_value(t, opts.output, "out.html")
 	testing.expect_value(t, opts.format, Output_Format.html)
 	testing.expect_value(t, opts.timeout, 15)
 	testing.expect(t, opts.raw)
 
+	ver, verr := parse_args({"yoink", "--version"})
+	defer delete(ver.urls)
+	defer delete(ver.headers)
+	testing.expect_value(t, verr, "")
+	testing.expect(t, ver.show_version)
+
+	testing.expect_value(
+		t,
+		normalize_input_url("example.com/docs", context.temp_allocator),
+		"https://example.com/docs",
+	)
+	testing.expect_value(
+		t,
+		normalize_input_url("http://localhost:8080/a", context.temp_allocator),
+		"http://localhost:8080/a",
+	)
+
 	multi, merr := parse_args(
 		{"yoink", "https://a.com/1", "https://a.com/2", "--out-dir", "/tmp/out", "-c", "16"},
 	)
 	defer delete(multi.urls)
+	defer delete(multi.headers)
 	testing.expect_value(t, merr, "")
 	testing.expect_value(t, len(multi.urls), 2)
 	testing.expect_value(t, multi.out_dir, "/tmp/out")
@@ -361,14 +391,12 @@ test_article_mode :: proc(t: ^testing.T) {
 	testing.expect(t, !strings.contains(out, "Related links"))
 	testing.expect(t, !strings.contains(out, "Share"))
 
-	// Multi-article index page must keep <main> instead of dropping later posts
+	// Multi-article index/portfolio page (even with short sibling cards) must keep <main>
 	multi_html := strings.concatenate(
 		{
 			"<body><main><article><p>First ",
 			long_body,
-			"</p></article><article><p>Second ",
-			long_body,
-			"</p></article></main></body>",
+			"</p></article><article><p>Second short card.</p></article></main></body>",
 		},
 		context.temp_allocator,
 	)
@@ -384,13 +412,45 @@ test_article_mode :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_pre_code_line_wrappers :: proc(t: ^testing.T) {
+test_pre_code_wrappers_and_gutters :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
-	html := "<body><pre><code class=\"language-sh\"><span class=\"doc-code-line\"># first</span><span class=\"doc-code-line\">npm i defuddle</span></code></pre></body>"
+	html := "<body><pre><code class=\"language-py\"><span class=\"doc-code-line\"><span class=\"ln\">1</span><span class=\"cl\">p = 61</span></span><span class=\"doc-code-line\"><span style=\"-webkit-user-select:none;user-select:none\"> 2</span><span class=\"cl\">q = 53</span></span></code></pre></body>"
 	out, err := extract_content(html, Extract_Options{format = .md})
 	defer delete(out)
 	defer delete(err)
 	testing.expect_value(t, err, "")
-	testing.expect(t, strings.contains(out, "# first\nnpm i defuddle\n"))
+	testing.expect(t, strings.contains(out, "```py\np = 61\nq = 53\n```"))
+}
+
+@(test)
+test_frontmatter_opt_in :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	html := `<html><head><title>Ignored Title</title><meta property="og:title" content="Hello: World"><meta name="author" content="Jane Doe"><meta name="description" content="A clean test"><meta property="article:published_time" content="2026-01-02"><meta property="og:site_name" content="Example"></head><body><main><h1>Hello</h1><p>Body text.</p></main></body></html>`
+
+	plain, err1 := extract_content(
+		html,
+		Extract_Options{format = .md, base_url = "https://example.com/p"},
+	)
+	defer delete(plain)
+	defer delete(err1)
+	testing.expect_value(t, err1, "")
+	testing.expect(t, !strings.has_prefix(plain, "---\n"))
+
+	with_fm, err2 := extract_content(
+		html,
+		Extract_Options{format = .md, base_url = "https://example.com/p", frontmatter = true},
+	)
+	defer delete(with_fm)
+	defer delete(err2)
+	testing.expect_value(t, err2, "")
+	testing.expect(t, strings.has_prefix(with_fm, "---\n"))
+	testing.expect(t, strings.contains(with_fm, "title: \"Hello: World\"\n"))
+	testing.expect(t, strings.contains(with_fm, "author: Jane Doe\n"))
+	testing.expect(t, strings.contains(with_fm, "description: A clean test\n"))
+	testing.expect(t, strings.contains(with_fm, "published: 2026-01-02\n"))
+	testing.expect(t, strings.contains(with_fm, "site: Example\n"))
+	testing.expect(t, strings.contains(with_fm, "url: \"https://example.com/p\"\n"))
+	testing.expect(t, strings.contains(with_fm, "---\n\n# Hello"))
 }

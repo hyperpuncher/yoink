@@ -9,11 +9,15 @@ import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
 
+VERSION :: #config(VERSION, "dev")
+
 CLI_Options :: struct {
 	urls:            [dynamic]string,
+	headers:         [dynamic]string,
 	output:          string,
 	out_dir:         string,
 	selector:        string,
+	base_url:        string,
 	format:          Output_Format,
 	explicit_format: bool,
 	timeout:         int,
@@ -21,24 +25,30 @@ CLI_Options :: struct {
 	proxy:           string,
 	full:            bool,
 	article:         bool,
+	frontmatter:     bool,
 	raw:             bool,
 	show_help:       bool,
+	show_version:    bool,
 }
 
 USAGE :: `Usage:
-	yoink <url>... [options]
+	yoink <url|file|->... [options]
 
 Options:
 	-o, --output <path>       Write single-URL output to file instead of stdout
 	    --out-dir <dir>       Write one file per URL into directory
 	-s, --select <selector>   CSS selector to extract matching elements
 	-f, --format <fmt>        Output format: md, html (default: md, or inferred from -o)
+	-H, --header <hdr>        Add custom HTTP header (repeatable)
+	    --base-url <url>      Base URL for relative links (stdin or local files)
 	-c, --concurrency <n>     Max parallel transfers for multiple URLs (default: 8)
 	    --timeout <secs>      Request timeout in seconds (default: 30)
 	    --proxy <url>         HTTP or SOCKS proxy URL
 	    --full                Extract full <body> instead of <main> fallback
 	    --article             Prefer <article> and strip nav/aside/footer/header chrome
+	    --frontmatter         Prepend YAML frontmatter (title, author, description, published, site, url)
 	    --raw                 Disable default AI sanitization
+	    --version             Show version
 	-h, --help                Show this help message
 `
 
@@ -50,9 +60,11 @@ parse_args :: proc(
 	err_msg: string,
 ) {
 	urls := make([dynamic]string, allocator)
-	keep_urls := false
-	defer if !keep_urls {
+	headers := make([dynamic]string, allocator)
+	keep_allocs := false
+	defer if !keep_allocs {
 		delete(urls)
+		delete(headers)
 	}
 
 	opts.format = .md
@@ -65,7 +77,15 @@ parse_args :: proc(
 		if arg == "-h" || arg == "--help" {
 			opts.show_help = true
 			opts.urls = urls
-			keep_urls = true
+			opts.headers = headers
+			keep_allocs = true
+			return opts, ""
+		}
+		if arg == "--version" {
+			opts.show_version = true
+			opts.urls = urls
+			opts.headers = headers
+			keep_allocs = true
 			return opts, ""
 		}
 		if arg == "--full" {
@@ -75,6 +95,11 @@ parse_args :: proc(
 		}
 		if arg == "--article" {
 			opts.article = true
+			i += 1
+			continue
+		}
+		if arg == "--frontmatter" {
+			opts.frontmatter = true
 			i += 1
 			continue
 		}
@@ -146,6 +171,20 @@ parse_args :: proc(
 			opts.timeout = n
 			continue
 		}
+		if val, ok, missing := take_flag_value(args, &i, "-H", "--header"); ok {
+			if missing {
+				return {}, "missing value for --header"
+			}
+			append(&headers, val)
+			continue
+		}
+		if val, ok, missing := take_flag_value(args, &i, "", "--base-url"); ok {
+			if missing {
+				return {}, "missing value for --base-url"
+			}
+			opts.base_url = val
+			continue
+		}
 		if val, ok, missing := take_flag_value(args, &i, "", "--proxy"); ok {
 			if missing {
 				return {}, "missing value for --proxy"
@@ -154,7 +193,7 @@ parse_args :: proc(
 			continue
 		}
 
-		if strings.has_prefix(arg, "-") {
+		if arg != "-" && strings.has_prefix(arg, "-") {
 			return {}, "unknown flag"
 		}
 		append(&urls, arg)
@@ -174,7 +213,8 @@ parse_args :: proc(
 		opts.format = infer_format_from_path(opts.output)
 	}
 	opts.urls = urls
-	keep_urls = true
+	opts.headers = headers
+	keep_allocs = true
 	return opts, ""
 }
 
@@ -230,8 +270,8 @@ format_extension :: proc(f: Output_Format) -> string {
 }
 
 infer_format_from_path :: proc(path: string) -> Output_Format {
-	lower := strings.to_lower(path, context.temp_allocator)
-	if strings.has_suffix(lower, ".html") || strings.has_suffix(lower, ".htm") {
+	ext := filepath.ext(path)
+	if strings.equal_fold(ext, ".html") || strings.equal_fold(ext, ".htm") {
 		return .html
 	}
 	return .md
@@ -303,15 +343,68 @@ has_multiple_hosts :: proc(urls: []string) -> bool {
 	return false
 }
 
+normalize_input_url :: proc(raw: string, allocator := context.allocator) -> string {
+	if strings.contains(raw, "://") {
+		return raw
+	}
+	return strings.concatenate({"https://", raw}, allocator)
+}
+
 @(private = "file")
-make_extract_options :: proc(opts: CLI_Options, res: HTTP_Response) -> Extract_Options {
+is_local_input :: proc(raw: string) -> bool {
+	if raw == "-" ||
+	   strings.has_prefix(raw, "file://") ||
+	   strings.has_prefix(raw, "/") ||
+	   strings.has_prefix(raw, "./") ||
+	   strings.has_prefix(raw, "../") {
+		return true
+	}
+	return !strings.contains(raw, "://") && os.is_file(raw)
+}
+
+@(private = "file")
+Input_Source :: struct {
+	body:         string,
+	final_url:    string,
+	content_type: string,
+	err_msg:      string,
+}
+
+@(private = "file")
+read_local_input :: proc(input: string, allocator := context.allocator) -> Input_Source {
+	data: []u8
+	err: os.Error
+	ct := ""
+	if input == "-" {
+		data, err = os.read_entire_file(os.stdin, allocator)
+	} else {
+		path := strings.trim_prefix(input, "file://")
+		data, err = os.read_entire_file(path, allocator)
+		ext := filepath.ext(path)
+		if strings.equal_fold(ext, ".md") || strings.equal_fold(ext, ".markdown") {
+			ct = "text/markdown"
+		}
+	}
+	if err != nil {
+		return {err_msg = fmt.aprintf("failed to read %s: %v", input, err, allocator = allocator)}
+	}
+	return {body = string(data), final_url = input, content_type = ct}
+}
+
+@(private = "file")
+make_extract_options :: proc(opts: CLI_Options, src: Input_Source) -> Extract_Options {
+	base := len(opts.base_url) > 0 ? opts.base_url : src.final_url
+	if is_local_input(base) {
+		base = ""
+	}
 	return Extract_Options {
 		format = opts.format,
 		css_selector = opts.selector,
-		base_url = res.final_url,
-		content_type = res.content_type,
+		base_url = base,
+		content_type = src.content_type,
 		full = opts.full,
 		article = opts.article,
+		frontmatter = opts.frontmatter,
 		raw = opts.raw,
 	}
 }
@@ -331,6 +424,10 @@ main :: proc() {
 		fmt.print(USAGE)
 		return
 	}
+	if opts.show_version {
+		fmt.printfln("yoink %s", VERSION)
+		return
+	}
 	if len(arg_err) > 0 {
 		fmt.eprintfln("yoink: %s", arg_err)
 		fmt.eprint(USAGE)
@@ -341,20 +438,33 @@ main :: proc() {
 		timeout_secs = opts.timeout,
 		proxy        = opts.proxy,
 		concurrency  = opts.concurrency,
+		headers      = opts.headers[:],
 	}
 
-	// Single URL fast path (no curl_multi overhead)
+	// Single input fast path (no curl_multi overhead)
 	if len(opts.urls) == 1 && len(opts.out_dir) == 0 {
-		res, http_err := http_get(opts.urls[0], http_opts, arena_alloc)
-		if len(http_err) > 0 {
-			fmt.eprintfln("yoink: %s", http_err)
+		input := opts.urls[0]
+		src: Input_Source
+		if is_local_input(input) {
+			src = read_local_input(input, arena_alloc)
+		} else {
+			res, io_err := http_get(
+				normalize_input_url(input, context.temp_allocator),
+				http_opts,
+				arena_alloc,
+			)
+			src = {
+				body         = string(res.body[:]),
+				final_url    = res.final_url,
+				content_type = res.content_type,
+				err_msg      = io_err,
+			}
+		}
+		if len(src.err_msg) > 0 {
+			fmt.eprintfln("yoink: %s", src.err_msg)
 			os.exit(1)
 		}
-		out, ext_err := extract_content(
-			string(res.body[:]),
-			make_extract_options(opts, res),
-			arena_alloc,
-		)
+		out, ext_err := extract_content(src.body, make_extract_options(opts, src), arena_alloc)
 		if len(ext_err) > 0 {
 			fmt.eprintfln("yoink: %s", ext_err)
 			os.exit(1)
@@ -370,27 +480,45 @@ main :: proc() {
 		return
 	}
 
-	// Batch path via curl_multi (shared HTTP/2 + TLS connections)
-	responses := http_get_batch(opts.urls[:], http_opts, arena_alloc)
-	include_host := has_multiple_hosts(opts.urls[:])
+	// Batch path: split local inputs vs HTTP URLs (shared HTTP/2 + TLS connections)
+	sources := make([]Input_Source, len(opts.urls), arena_alloc)
+	remote_urls := make([dynamic]string, 0, len(opts.urls), arena_alloc)
+	remote_idx := make([dynamic]int, 0, len(opts.urls), arena_alloc)
+	for raw, i in opts.urls {
+		if is_local_input(raw) {
+			sources[i] = read_local_input(raw, arena_alloc)
+		} else {
+			append(&remote_urls, normalize_input_url(raw, arena_alloc))
+			append(&remote_idx, i)
+		}
+	}
+	if len(remote_urls) > 0 {
+		remote_res := http_get_batch(remote_urls[:], http_opts, arena_alloc)
+		for idx, j in remote_idx {
+			r := &remote_res[j]
+			sources[idx] = {
+				body         = string(r.body[:]),
+				final_url    = r.final_url,
+				content_type = r.content_type,
+				err_msg      = r.err_msg,
+			}
+		}
+	}
+	include_host := has_multiple_hosts(remote_urls[:])
 	failed := false
 	printed_any := false
 
 	for i in 0 ..< len(opts.urls) {
 		free_all(context.temp_allocator)
 		url := opts.urls[i]
-		res := &responses[i]
+		res := &sources[i]
 		if len(res.err_msg) > 0 {
 			fmt.eprintfln("yoink: %s: %s", url, res.err_msg)
 			failed = true
 			continue
 		}
 
-		out, ext_err := extract_content(
-			string(res.body[:]),
-			make_extract_options(opts, res^),
-			arena_alloc,
-		)
+		out, ext_err := extract_content(res.body, make_extract_options(opts, res^), arena_alloc)
 		if len(ext_err) > 0 {
 			fmt.eprintfln("yoink: %s: %s", url, ext_err)
 			failed = true

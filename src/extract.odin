@@ -17,6 +17,7 @@ Extract_Options :: struct {
 	content_type: string,
 	full:         bool,
 	article:      bool,
+	frontmatter:  bool,
 	raw:          bool,
 }
 
@@ -86,7 +87,7 @@ extract_content :: proc(
 	}
 
 	sanitize := !opts.raw
-	if len(targets) == 1 {
+	if len(targets) == 1 && !(opts.frontmatter && opts.format == .md) {
 		switch opts.format {
 		case .md:
 			return node_to_markdown(&doc, targets[0], opts.base_url, sanitize, allocator), ""
@@ -95,6 +96,9 @@ extract_content :: proc(
 	}
 
 	b := strings.builder_make(0, 4096, allocator)
+	if opts.frontmatter && opts.format == .md {
+		write_frontmatter(&b, &doc, opts.base_url)
+	}
 	html_b: strings.Builder
 	if opts.format == .html {
 		html_b = strings.builder_make(0, 2048, context.temp_allocator)
@@ -207,6 +211,9 @@ count_text_bytes_bounded :: proc(doc: ^Document, id: Node_ID, limit: int, count:
 find_single_article :: proc(doc: ^Document, id: Node_ID) -> (found: Node_ID, count: int) {
 	found = NO_NODE
 	find_articles_walk(doc, id, &found, &count)
+	if count == 1 && !has_at_least_text_bytes(doc, found, MAIN_MIN_TEXT_BYTES) {
+		return NO_NODE, 0
+	}
 	return found, count
 }
 
@@ -217,10 +224,8 @@ find_articles_walk :: proc(doc: ^Document, id: Node_ID, found: ^Node_ID, count: 
 	}
 	n := &doc.nodes[id]
 	if n.kind == .Element && n.tag == "article" {
-		if has_at_least_text_bytes(doc, id, MAIN_MIN_TEXT_BYTES) {
-			found^ = id
-			count^ += 1
-		}
+		found^ = id
+		count^ += 1
 		return
 	}
 	child := n.first_child
@@ -250,6 +255,191 @@ strip_article_chrome :: proc(doc: ^Document, root: Node_ID) {
 		}
 		child = next
 	}
+}
+
+@(private = "file")
+Meta_Field :: enum {
+	title,
+	author,
+	description,
+	published,
+	site,
+	url,
+}
+
+@(private = "file")
+write_frontmatter :: proc(b: ^strings.Builder, doc: ^Document, base_url: string) {
+	@(rodata, static)
+	META_KEYS := [Meta_Field]string {
+		.title       = "title",
+		.author      = "author",
+		.description = "description",
+		.published   = "published",
+		.site        = "site",
+		.url         = "url",
+	}
+
+	meta: [Meta_Field]string
+	meta[.url] = strings.trim_space(base_url)
+	extract_metadata_walk(doc, doc_root(doc), &meta)
+	if meta == {} {
+		return
+	}
+	strings.write_string(b, "---\n")
+	for val, field in meta {
+		write_yaml_field(b, META_KEYS[field], val)
+	}
+	strings.write_string(b, "---\n\n")
+}
+
+@(private = "file")
+extract_metadata_walk :: proc(doc: ^Document, id: Node_ID, meta: ^[Meta_Field]string) {
+	if id == NO_NODE {
+		return
+	}
+	n := &doc.nodes[id]
+	if n.kind == .Element {
+		switch n.tag {
+		case "title":
+			if len(meta[.title]) == 0 {
+				meta[.title] = strings.trim_space(
+					collect_raw_text(doc, id, true, context.temp_allocator),
+				)
+			}
+			return
+		case "meta":
+			content, has_content := elem_attr(doc, id, "content")
+			content = strings.trim_space(content)
+			if !has_content || len(content) == 0 {
+				return
+			}
+			key, has_key := elem_attr(doc, id, "property")
+			if !has_key || len(key) == 0 {
+				key, has_key = elem_attr(doc, id, "name")
+			}
+			if !has_key || len(key) == 0 {
+				return
+			}
+			key = strings.trim_space(key)
+			if equal_any_fold(key, "og:title", "twitter:title") {
+				meta[.title] = content
+			} else if len(meta[.author]) == 0 && equal_any_fold(key, "author", "article:author") {
+				meta[.author] = content
+			} else if len(meta[.description]) == 0 &&
+			   equal_any_fold(key, "description", "og:description", "twitter:description") {
+				meta[.description] = content
+			} else if len(meta[.published]) == 0 &&
+			   equal_any_fold(key, "article:published_time", "pubdate", "publish_date", "date") {
+				meta[.published] = content
+			} else if len(meta[.site]) == 0 && strings.equal_fold(key, "og:site_name") {
+				meta[.site] = content
+			} else if len(meta[.url]) == 0 && strings.equal_fold(key, "og:url") {
+				meta[.url] = content
+			}
+			return
+		case "link":
+			if len(meta[.url]) == 0 {
+				if rel, ok := elem_attr(doc, id, "rel");
+				   ok && strings.equal_fold(strings.trim_space(rel), "canonical") {
+					if href, hok := elem_attr(doc, id, "href"); hok {
+						meta[.url] = strings.trim_space(href)
+					}
+				}
+			}
+			return
+		case "time":
+			if len(meta[.published]) == 0 {
+				if dt, ok := elem_attr(doc, id, "datetime"); ok {
+					meta[.published] = strings.trim_space(dt)
+				}
+			}
+		case "body":
+			if len(meta[.published]) > 0 {
+				return
+			}
+		case "script", "style", "template", "svg":
+			return
+		}
+	}
+	child := n.first_child
+	for child != NO_NODE {
+		extract_metadata_walk(doc, child, meta)
+		child = doc.nodes[child].next
+	}
+}
+
+@(private = "file")
+equal_any_fold :: proc(s: string, candidates: ..string) -> bool {
+	for c in candidates {
+		if strings.equal_fold(s, c) {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+write_yaml_field :: proc(b: ^strings.Builder, key: string, val: string) {
+	if len(val) == 0 {
+		return
+	}
+	strings.write_string(b, key)
+	strings.write_string(b, ": ")
+	needs_quote := false
+	for i in 0 ..< len(val) {
+		c := val[i]
+		if c < 0x20 ||
+		   c == ':' ||
+		   c == '#' ||
+		   c == '"' ||
+		   c == '\'' ||
+		   c == '\\' ||
+		   c == '[' ||
+		   c == ']' ||
+		   c == '{' ||
+		   c == '}' ||
+		   c == ',' ||
+		   c == '&' ||
+		   c == '*' ||
+		   c == '?' ||
+		   c == '|' ||
+		   c == '>' ||
+		   c == '%' ||
+		   c == '@' ||
+		   c == '`' {
+			needs_quote = true
+			break
+		}
+	}
+	if !needs_quote && (val[0] == '-' || val[0] == ' ' || val[len(val) - 1] == ' ') {
+		needs_quote = true
+	}
+	if !needs_quote {
+		strings.write_string(b, val)
+		strings.write_byte(b, '\n')
+		return
+	}
+	strings.write_byte(b, '"')
+	for i in 0 ..< len(val) {
+		c := val[i]
+		switch c {
+		case '\\':
+			strings.write_string(b, "\\\\")
+		case '"':
+			strings.write_string(b, "\\\"")
+		case '\n':
+			strings.write_string(b, "\\n")
+		case '\r':
+			strings.write_string(b, "\\r")
+		case '\t':
+			strings.write_string(b, "\\t")
+		case:
+			if c >= 0x20 {
+				strings.write_byte(b, c)
+			}
+		}
+	}
+	strings.write_string(b, "\"\n")
 }
 
 @(private = "file")

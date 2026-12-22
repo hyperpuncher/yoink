@@ -32,13 +32,14 @@ jobs:
                   read -ra apt_opts <<< "$APT_OPTS"
                   sudo apt-get "${apt_opts[@]}" update
                   sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends just lld shellcheck
+            - uses: oven-sh/setup-bun@v2
             - uses: laytan/setup-odin@v2
               with:
                   token: ${{ github.token }}
                   release: ${{ env.ODIN_RELEASE }}
             - run: |
                   just check
-                  just wasm
+                  just test-wasm
             - uses: actions/upload-artifact@v7
               if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
               with:

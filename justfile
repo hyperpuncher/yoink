@@ -19,7 +19,7 @@ check:
 	odin check src -vet -vet-cast -strict-style -target:darwin_arm64
 	odin check src -vet -vet-cast -strict-style -target:windows_amd64
 	odin check src -vet -vet-cast -strict-style -target:freestanding_wasm32 -no-entry-point
-	if command -v bun >/dev/null 2>&1; then bun lint --type-aware --type-check --max-warnings 0 wasm/yoink.js wasm/yoink.d.ts; fi
+	if command -v bun >/dev/null 2>&1; then bun lint --type-aware --type-check --max-warnings 0 wasm; fi
 
 check-packaging:
 	shellcheck -s bash -e SC2034,SC2154,SC2164 packaging/aur/yoink-git/PKGBUILD
@@ -48,6 +48,9 @@ bundle: (build "release")
 
 wasm profile="speed":
 	odin build src -target:freestanding_wasm32 -no-entry-point -o:{{profile}} -no-bounds-check -out:wasm/yoink.wasm
+
+test-wasm: wasm
+	bun test wasm/yoink.test.js
 
 dev *args: build
 	./build/yoink{{exe}} {{args}}

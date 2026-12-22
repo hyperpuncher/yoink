@@ -205,12 +205,16 @@ parse_html :: proc(html: string, allocator := context.allocator) -> Document {
 			}
 
 			if !self_closing && !is_void_tag(tag) {
-				if is_raw_text_tag(tag) {
+				if rcdata := is_rcdata_tag(tag); rcdata || is_raw_text_tag(tag) {
 					raw_start := i
 					raw_end := find_raw_text_end(html, i, tag)
 					if raw_end > raw_start {
-						tid := add_node(&doc, .Text, html[raw_start:raw_end])
-						append_child(&doc, eid, tid)
+						if rcdata {
+							append_text_node(&doc, eid, html[raw_start:raw_end])
+						} else {
+							tid := add_node(&doc, .Text, html[raw_start:raw_end])
+							append_child(&doc, eid, tid)
+						}
 					}
 					i = skip_closing_tag(html, raw_end)
 				} else {
@@ -685,10 +689,15 @@ is_void_tag :: proc(tag: string) -> bool {
 @(private = "file")
 is_raw_text_tag :: proc(tag: string) -> bool {
 	switch tag {
-	case "script", "style", "title", "textarea", "xmp":
+	case "script", "style", "xmp":
 		return true
 	}
 	return false
+}
+
+@(private = "file")
+is_rcdata_tag :: proc(tag: string) -> bool {
+	return tag == "title" || tag == "textarea"
 }
 
 @(private = "file")

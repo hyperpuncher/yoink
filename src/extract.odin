@@ -318,18 +318,30 @@ extract_metadata_walk :: proc(doc: ^Document, id: Node_ID, meta: ^[Meta_Field]st
 				key, has_key = elem_attr(doc, id, "name")
 			}
 			if !has_key || len(key) == 0 {
+				key, has_key = elem_attr(doc, id, "itemprop")
+			}
+			if !has_key || len(key) == 0 {
 				return
 			}
 			key = strings.trim_space(key)
 			if equal_any_fold(key, "og:title", "twitter:title") {
 				meta[.title] = content
-			} else if len(meta[.author]) == 0 && equal_any_fold(key, "author", "article:author") {
+			} else if len(meta[.author]) == 0 &&
+			   equal_any_fold(key, "author", "article:author") &&
+			   !strings.contains(content, "://") {
 				meta[.author] = content
 			} else if len(meta[.description]) == 0 &&
 			   equal_any_fold(key, "description", "og:description", "twitter:description") {
 				meta[.description] = content
 			} else if len(meta[.published]) == 0 &&
-			   equal_any_fold(key, "article:published_time", "pubdate", "publish_date", "date") {
+			   equal_any_fold(
+				   key,
+				   "article:published_time",
+				   "datePublished",
+				   "pubdate",
+				   "publish_date",
+				   "date",
+			   ) {
 				meta[.published] = content
 			} else if len(meta[.site]) == 0 && strings.equal_fold(key, "og:site_name") {
 				meta[.site] = content

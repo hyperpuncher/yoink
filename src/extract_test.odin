@@ -427,7 +427,7 @@ test_pre_code_wrappers_and_gutters :: proc(t: ^testing.T) {
 test_frontmatter_opt_in :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
-	html := `<html><head><title>Ignored Title</title><meta property="og:title" content="Hello: World"><meta name="author" content="Jane Doe"><meta name="description" content="A clean test"><meta property="article:published_time" content="2026-01-02"><meta property="og:site_name" content="Example"></head><body><main><h1>Hello</h1><p>Body text.</p></main></body></html>`
+	html := `<html><head><title>Guide &amp; Tips</title><meta property="article:author" content="https://example.com/@jane"><meta name="author" content="Jane Doe"><meta name="description" content="A clean test"><meta property="article:published_time" content="2026-01-02"><meta property="og:site_name" content="Example"></head><body><main><h1>Hello</h1><p>Body text.</p></main></body></html>`
 
 	plain, err1 := extract_content(
 		html,
@@ -446,7 +446,7 @@ test_frontmatter_opt_in :: proc(t: ^testing.T) {
 	defer delete(err2)
 	testing.expect_value(t, err2, "")
 	testing.expect(t, strings.has_prefix(with_fm, "---\n"))
-	testing.expect(t, strings.contains(with_fm, "title: \"Hello: World\"\n"))
+	testing.expect(t, strings.contains(with_fm, "title: \"Guide & Tips\"\n"))
 	testing.expect(t, strings.contains(with_fm, "author: Jane Doe\n"))
 	testing.expect(t, strings.contains(with_fm, "description: A clean test\n"))
 	testing.expect(t, strings.contains(with_fm, "published: 2026-01-02\n"))

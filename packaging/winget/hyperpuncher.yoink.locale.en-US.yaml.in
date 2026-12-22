@@ -10,7 +10,7 @@ PackageName: yoink
 PackageUrl: https://github.com/hyperpuncher/yoink
 License: MIT
 LicenseUrl: https://github.com/hyperpuncher/yoink/blob/main/LICENSE
-ShortDescription: url > md cli
+ShortDescription: url > md
 Tags:
 - cli
 - html

@@ -1,6 +1,6 @@
 # yoink
 
-url > md cli
+url > md
 
 ## features
 

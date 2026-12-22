@@ -1,18 +1,23 @@
 {
 	"name": "@hyperpuncher/yoink",
 	"version": "0.1.0",
-	"description": "url > md cli and wasm extractor",
+	"description": "url > md",
 	"keywords": [
+		"ai",
+		"article",
+		"cli",
 		"html",
+		"llm",
 		"markdown",
 		"odin",
+		"readability",
 		"scraper",
 		"wasm"
 	],
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/hyperpuncher/yoink.git"
+		"url": "git+https://github.com/hyperpuncher/yoink.git"
 	},
 	"files": [
 		"wasm/yoink.js",

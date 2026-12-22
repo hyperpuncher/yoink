@@ -1,5 +1,5 @@
 class Yoink < Formula
-  desc "url > md cli"
+  desc "url > md"
   homepage "https://github.com/hyperpuncher/yoink"
   version "@VERSION@"
   license "MIT"

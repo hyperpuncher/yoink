@@ -2,7 +2,7 @@
 pkgname=yoink-bin
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc='url > md cli'
+pkgdesc='url > md'
 arch=('x86_64' 'aarch64')
 url='https://github.com/hyperpuncher/yoink'
 license=('MIT')

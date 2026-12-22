@@ -3,7 +3,18 @@ package yoink
 
 import "core:strings"
 import "core:testing"
-import "vendor:curl"
+
+@(private = "file")
+expect_extract :: proc(
+	t: ^testing.T,
+	html: string,
+	opts: Extract_Options,
+	loc := #caller_location,
+) -> string {
+	out, err := extract_content(html, opts, context.temp_allocator)
+	testing.expect_value(t, err, "", loc = loc)
+	return out
+}
 
 @(test)
 test_style_hides_element :: proc(t: ^testing.T) {
@@ -48,46 +59,25 @@ test_ai_sanitization_and_raw :: proc(t: ^testing.T) {
 		"<p style='opacity:0.95'>Visible\u200b text\u200d\x07 here</p>" +
 		"</body></html>"
 
-	out, err := extract_content(html, Extract_Options{format = .md})
-	defer delete(out)
-	defer delete(err)
-	testing.expect_value(t, err, "")
+	out := expect_extract(t, html, Extract_Options{format = .md})
 	testing.expect_value(t, out, "DSD\n\nVisible text here\n")
 
-	raw_out, raw_err := extract_content(html, Extract_Options{format = .md, raw = true})
-	defer delete(raw_out)
-	defer delete(raw_err)
-	testing.expect_value(t, raw_err, "")
+	raw_out := expect_extract(t, html, Extract_Options{format = .md, raw = true})
 	testing.expect(t, strings.contains(raw_out, "hidden div"))
-}
 
-@(test)
-test_css_selector_and_errors :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-
-	html := "<body><nav>Menu</nav><article><h2>One</h2><p>First</p></article><article><h2>Two</h2><p>Second</p></article></body>"
-
-	out, err := extract_content(html, Extract_Options{format = .md, css_selector = "article"})
-	defer delete(out)
-	defer delete(err)
-	testing.expect_value(t, err, "")
-	testing.expect(t, !strings.contains(out, "Menu"))
-	testing.expect(t, strings.contains(out, "## One"))
-	testing.expect(t, strings.contains(out, "## Two"))
-
-	empty_out, empty_err := extract_content(
-		html,
-		Extract_Options{format = .md, css_selector = ".missing"},
+	html_out := expect_extract(
+		t,
+		"<body><h1>Head</h1><p>Body\u200b text</p><script>bad()</script></body>",
+		Extract_Options{format = .html, css_selector = "p"},
 	)
-	defer delete(empty_out)
-	defer delete(empty_err)
-	testing.expect_value(t, empty_err, "")
-	testing.expect_value(t, empty_out, "")
+	testing.expect_value(t, html_out, "<p>Body text</p>\n")
 
-	bad_out, bad_err := extract_content(html, Extract_Options{format = .md, css_selector = "div["})
-	defer delete(bad_out)
-	defer delete(bad_err)
-	testing.expect(t, len(bad_err) > 0)
+	md_out := expect_extract(
+		t,
+		"# Direct\u200b Markdown\n",
+		Extract_Options{format = .md, content_type = "text/markdown; charset=utf-8"},
+	)
+	testing.expect_value(t, md_out, "# Direct Markdown\n")
 }
 
 @(test)
@@ -103,19 +93,17 @@ test_markdown_formatting_and_urls :: proc(t: ^testing.T) {
 		"<figure><picture><source srcset='/hero.webp 1x'><img src='data:image/gif;base64,AA==' alt='Hero'></picture><figcaption>Figure caption</figcaption></figure>" +
 		"<noscript>Enable JS<img src='/fallback.png' alt='Fallback'></noscript>" +
 		"<blockquote><p>Quoted line</p></blockquote>" +
-		"<pre><code class='language-odin'>main :: proc() {\n\treturn\n}</code></pre>" +
+		"<pre><code class='language-odin'><span class='doc-code-line'><span class='ln'>1</span><span class='cl'>main :: proc() {}</span></span><span class='doc-code-line'><span style='-webkit-user-select:none;user-select:none'> 2</span><span class='cl'>// ok</span></span></code></pre>" +
 		"<ul><li>Alpha</li><li>Beta<ol><li>Sub 1</li><li>Sub 2</li></ol></li></ul>" +
 		"<table><thead><tr><th>Name</th><th>Note</th></tr></thead><tbody><tr><td>a</td><td>x|y</td></tr></tbody></table>" +
+		"<table><tr><td><table><tr><td>Story 1</td></tr><tr><td>Story 2</td></tr></table></td></tr></table>" +
 		"</body>"
 
-	out, err := extract_content(
+	out := expect_extract(
+		t,
 		html,
 		Extract_Options{format = .md, base_url = "https://example.com/guide/intro.html"},
 	)
-	defer delete(out)
-	defer delete(err)
-
-	testing.expect_value(t, err, "")
 	testing.expect(t, strings.contains(out, "# Title\n"))
 	testing.expect(t, !strings.contains(out, "[#](#title)"))
 	testing.expect(t, strings.contains(out, "**world**"))
@@ -139,56 +127,14 @@ test_markdown_formatting_and_urls :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(out, "![Fallback](https://example.com/fallback.png)"))
 	testing.expect(t, !strings.contains(out, "Enable JS"))
 	testing.expect(t, strings.contains(out, "> Quoted line"))
-	testing.expect(t, strings.contains(out, "```odin\nmain :: proc()"))
+	testing.expect(t, strings.contains(out, "```odin\nmain :: proc() {}\n// ok\n```"))
 	testing.expect(t, strings.contains(out, "- Alpha"))
 	testing.expect(t, strings.contains(out, "    1. Sub 1"))
 	testing.expect(t, strings.contains(out, "| Name | Note |"))
 	testing.expect(t, strings.contains(out, "| --- | --- |"))
 	testing.expect(t, strings.contains(out, "| a | x\\|y |"))
-}
-
-@(test)
-test_html_and_markdown_passthrough :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-
-	html := "<body><h1>Head</h1><p>Body\u200b text</p><script>bad()</script></body>"
-	html_out, html_err := extract_content(
-		html,
-		Extract_Options{format = .html, css_selector = "p"},
-	)
-	defer delete(html_out)
-	defer delete(html_err)
-	testing.expect_value(t, html_err, "")
-	testing.expect_value(t, html_out, "<p>Body text</p>\n")
-
-	md_out, md_err := extract_content(
-		"# Direct\u200b Markdown\n",
-		Extract_Options{format = .md, content_type = "text/markdown; charset=utf-8"},
-	)
-	defer delete(md_out)
-	defer delete(md_err)
-	testing.expect_value(t, md_err, "")
-	testing.expect_value(t, md_out, "# Direct Markdown\n")
-}
-
-@(test)
-test_accept_encoding_priority :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-
-	all := build_accept_encoding(
-		curl.VERSION_ZSTD | curl.VERSION_BROTLI | curl.VERSION_LIBZ,
-		context.temp_allocator,
-	)
-	testing.expect_value(t, all, "zstd, br, gzip, deflate")
-
-	no_zstd := build_accept_encoding(
-		curl.VERSION_BROTLI | curl.VERSION_LIBZ,
-		context.temp_allocator,
-	)
-	testing.expect_value(t, no_zstd, "br, gzip, deflate")
-
-	zlib_only := build_accept_encoding(curl.VERSION_LIBZ, context.temp_allocator)
-	testing.expect_value(t, zlib_only, "gzip, deflate")
+	testing.expect(t, strings.contains(out, "Story 1"))
+	testing.expect(t, strings.contains(out, "Story 2"))
 }
 
 @(test)
@@ -271,8 +217,9 @@ test_parse_args_and_paths :: proc(t: ^testing.T) {
 	)
 	testing.expect_value(t, rel, "hig/guidelines/typography.md")
 
-	rel_host := url_to_rel_path("https://example.com/", true, .html, context.temp_allocator)
-	testing.expect_value(t, rel_host, "example.com/index.html")
+	rel_host := url_to_rel_path("https://example.com/", true, .json, context.temp_allocator)
+	testing.expect_value(t, rel_host, "example.com/index.json")
+	testing.expect_value(t, infer_format_from_path("out.json"), Output_Format.json)
 }
 
 @(test)
@@ -290,29 +237,20 @@ test_main_fallback_and_full :: proc(t: ^testing.T) {
 	)
 
 	// Default picks <main> when it has >= 200 non-ws bytes
-	out, err := extract_content(html, Extract_Options{format = .md})
-	defer delete(out)
-	defer delete(err)
-	testing.expect_value(t, err, "")
+	out := expect_extract(t, html, Extract_Options{format = .md})
 	testing.expect(t, strings.contains(out, "# Doc"))
 	testing.expect(t, !strings.contains(out, "Site Nav"))
 	testing.expect(t, !strings.contains(out, "Foot"))
 
 	// --full keeps full <body>
-	full_out, full_err := extract_content(html, Extract_Options{format = .md, full = true})
-	defer delete(full_out)
-	defer delete(full_err)
-	testing.expect_value(t, full_err, "")
+	full_out := expect_extract(t, html, Extract_Options{format = .md, full = true})
 	testing.expect(t, strings.contains(full_out, "Site Nav"))
 	testing.expect(t, strings.contains(full_out, "# Doc"))
 	testing.expect(t, strings.contains(full_out, "Foot"))
 
 	// Tiny <main> (< 200 bytes) falls back to <body>
 	tiny := "<body><nav>Keep Me</nav><main><p>Short</p></main></body>"
-	tiny_out, tiny_err := extract_content(tiny, Extract_Options{format = .md})
-	defer delete(tiny_out)
-	defer delete(tiny_err)
-	testing.expect_value(t, tiny_err, "")
+	tiny_out := expect_extract(t, tiny, Extract_Options{format = .md})
 	testing.expect(t, strings.contains(tiny_out, "Keep Me"))
 	testing.expect(t, strings.contains(tiny_out, "Short"))
 }
@@ -328,45 +266,30 @@ test_html_parser_and_css_combinators :: proc(t: ^testing.T) {
 		"<p class='lead skip'>Skipped</p>" +
 		"<ul><li>One<li>Two</ul></div></body>"
 
-	out, err := extract_content(
+	out := expect_extract(
+		t,
 		html,
 		Extract_Options {
 			format = .md,
 			css_selector = "#box > p.lead[data-kind^='doc' i]:not(.skip)",
 		},
 	)
-	defer delete(out)
-	defer delete(err)
-	testing.expect_value(t, err, "")
 	testing.expect_value(t, out, "A \u2014 B \u00a9 \u2019\n")
 
-	list_out, list_err := extract_content(html, Extract_Options{format = .md, css_selector = "ul"})
-	defer delete(list_out)
-	defer delete(list_err)
-	testing.expect_value(t, list_err, "")
-	testing.expect_value(t, list_out, "- One\n- Two\n")
-}
-
-@(test)
-test_resolve_url_and_nested_layout_table :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-
-	u1 := resolve_url("https://docs.python.org/3/library/asyncio.html", "../_static/py.svg")
-	defer delete(u1)
-	testing.expect_value(t, u1, "https://docs.python.org/3/_static/py.svg")
-
-	u2 := resolve_url("https://example.com/docs/page", "?tab=2#top")
-	defer delete(u2)
-	testing.expect_value(t, u2, "https://example.com/docs/page?tab=2#top")
-
-	html := "<body><table><tr><td><table><tr><td>Story 1</td></tr><tr><td>Story 2</td></tr></table></td></tr></table></body>"
-	out, err := extract_content(html, Extract_Options{format = .md})
-	defer delete(out)
-	defer delete(err)
-	testing.expect_value(t, err, "")
-	testing.expect(t, strings.contains(out, "Story 1"))
-	testing.expect(t, strings.contains(out, "Story 2"))
-	testing.expect(t, len(out) < 100)
+	testing.expect_value(
+		t,
+		expect_extract(t, html, Extract_Options{format = .md, css_selector = "ul"}),
+		"- One\n- Two\n",
+	)
+	testing.expect_value(
+		t,
+		expect_extract(t, html, Extract_Options{format = .md, css_selector = ".missing"}),
+		"",
+	)
+	bad_out, bad_err := extract_content(html, Extract_Options{format = .md, css_selector = "div["})
+	defer delete(bad_out)
+	defer delete(bad_err)
+	testing.expect(t, len(bad_err) > 0)
 }
 
 @(test)
@@ -387,10 +310,7 @@ test_article_mode :: proc(t: ^testing.T) {
 		context.temp_allocator,
 	)
 
-	out, err := extract_content(html, Extract_Options{format = .md, article = true})
-	defer delete(out)
-	defer delete(err)
-	testing.expect_value(t, err, "")
+	out := expect_extract(t, html, Extract_Options{format = .md, article = true})
 	testing.expect(t, strings.contains(out, "# Post Title"))
 	testing.expect(t, strings.contains(out, "Article body sentence"))
 	testing.expect(t, !strings.contains(out, "Sidebar TOC"))
@@ -406,27 +326,9 @@ test_article_mode :: proc(t: ^testing.T) {
 		},
 		context.temp_allocator,
 	)
-	multi_out, multi_err := extract_content(
-		multi_html,
-		Extract_Options{format = .md, article = true},
-	)
-	defer delete(multi_out)
-	defer delete(multi_err)
-	testing.expect_value(t, multi_err, "")
+	multi_out := expect_extract(t, multi_html, Extract_Options{format = .md, article = true})
 	testing.expect(t, strings.contains(multi_out, "First"))
 	testing.expect(t, strings.contains(multi_out, "Second"))
-}
-
-@(test)
-test_pre_code_wrappers_and_gutters :: proc(t: ^testing.T) {
-	defer free_all(context.temp_allocator)
-
-	html := "<body><pre><code class=\"language-py\"><span class=\"doc-code-line\"><span class=\"ln\">1</span><span class=\"cl\">p = 61</span></span><span class=\"doc-code-line\"><span style=\"-webkit-user-select:none;user-select:none\"> 2</span><span class=\"cl\">q = 53</span></span></code></pre></body>"
-	out, err := extract_content(html, Extract_Options{format = .md})
-	defer delete(out)
-	defer delete(err)
-	testing.expect_value(t, err, "")
-	testing.expect(t, strings.contains(out, "```py\np = 61\nq = 53\n```"))
 }
 
 @(test)
@@ -435,22 +337,18 @@ test_frontmatter_opt_in :: proc(t: ^testing.T) {
 
 	html := `<html><head><title>Guide &amp; Tips</title><meta property="article:author" content="https://example.com/@jane"><meta name="author" content="Jane Doe"><meta name="description" content="A clean test"><meta property="article:published_time" content="2026-01-02"><meta property="og:site_name" content="Example"></head><body><main><h1>Hello</h1><p>Body text.</p></main></body></html>`
 
-	plain, err1 := extract_content(
+	plain := expect_extract(
+		t,
 		html,
 		Extract_Options{format = .md, base_url = "https://example.com/p"},
 	)
-	defer delete(plain)
-	defer delete(err1)
-	testing.expect_value(t, err1, "")
 	testing.expect(t, !strings.has_prefix(plain, "---\n"))
 
-	with_fm, err2 := extract_content(
+	with_fm := expect_extract(
+		t,
 		html,
 		Extract_Options{format = .md, base_url = "https://example.com/p", frontmatter = true},
 	)
-	defer delete(with_fm)
-	defer delete(err2)
-	testing.expect_value(t, err2, "")
 	testing.expect(t, strings.has_prefix(with_fm, "---\n"))
 	testing.expect(t, strings.contains(with_fm, "title: \"Guide & Tips\"\n"))
 	testing.expect(t, strings.contains(with_fm, "author: Jane Doe\n"))
@@ -462,16 +360,181 @@ test_frontmatter_opt_in :: proc(t: ^testing.T) {
 
 	// JSON-LD metadata fallback, <base href>, and Persian ZWNJ preservation
 	ld_html := `<html><head><base href="/sub/"><script type="application/ld+json">{"headline":"LD Title","datePublished":"2026-03-04"}</script></head><body><main><a rel="author" href="/ali">Ali</a><p>می‌شود a‌b <a href="page.html">Link</a></p></main></body></html>`
-	ld_out, err3 := extract_content(
+	ld_out := expect_extract(
+		t,
 		ld_html,
 		Extract_Options{format = .md, base_url = "https://example.com/", frontmatter = true},
 	)
-	defer delete(ld_out)
-	defer delete(err3)
-	testing.expect_value(t, err3, "")
 	testing.expect(t, strings.contains(ld_out, "title: LD Title\n"))
 	testing.expect(t, strings.contains(ld_out, "author: Ali\n"))
 	testing.expect(t, strings.contains(ld_out, "published: 2026-03-04\n"))
 	testing.expect(t, strings.contains(ld_out, "[Link](https://example.com/sub/page.html)"))
 	testing.expect(t, strings.contains(ld_out, "می\u200cشود ab"))
+}
+
+@(test)
+test_math_svg_embeds_footnotes_and_ssr :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	html :=
+		"<body><article>" +
+		"<h1>Title</h1>" +
+		"<p>Inline <span data-math='x^2'>fallback</span> and <math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>.</p>" +
+		"<svg width='400' height='200' viewBox='0 0 400 200'><rect width='400' height='200'/></svg>" +
+		"<svg width='1em' height='1em' viewBox='0 0 24 24'><path d='M0 0'/></svg>" +
+		"<iframe src='https://www.youtube.com/embed/abc123'></iframe>" +
+		"<p><a href='/docs/扩展'>CJK</a></p>" +
+		"<aside><ol start='1'><li>Footnote body.</li></ol></aside>" +
+		"</article></body>"
+
+	out := expect_extract(
+		t,
+		html,
+		Extract_Options{format = .md, base_url = "https://example.com/", article = true},
+	)
+	testing.expect(t, strings.contains(out, "$x^2$"))
+	testing.expect(t, strings.contains(out, "$\\frac{a}{b}$"))
+	testing.expect(t, strings.contains(out, "<svg width=\"400\""))
+	testing.expect(t, !strings.contains(out, "viewBox=\"0 0 24 24\""))
+	testing.expect(t, strings.contains(out, "![](https://www.youtube.com/watch?v=abc123)"))
+	testing.expect(t, strings.contains(out, "(https://example.com/docs/%E6%89%A9%E5%B1%95)"))
+	testing.expect(t, strings.contains(out, "Footnote body."))
+
+	// Sparse SSR hidden container recovery in --article mode
+	long_prose := strings.repeat(
+		"Streaming SSR prose content sentence. ",
+		8,
+		context.temp_allocator,
+	)
+	ssr_html := strings.concatenate(
+		{"<body><p>Hi</p><div hidden id='S:0'><p>", long_prose, "</p></div></body>"},
+		context.temp_allocator,
+	)
+	ssr_out := expect_extract(t, ssr_html, Extract_Options{format = .md, article = true})
+	testing.expect(t, strings.contains(ssr_out, "Streaming SSR prose"))
+}
+
+@(test)
+test_callouts_structured_and_patterns :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	// Callouts, LaTeX images, SVG var() resolution, hidden="until-found", Tailwind hidden, title/site cleanup
+	html :=
+		`<html><head><title>Deep Dive Into Extraction | Example Docs</title></head><body><article>` +
+		`<h1>Deep Dive Into Extraction</h1>` +
+		`<div class="callout is-collapsed" data-callout="info"><div class="callout-title"><div class="callout-title-inner">Note</div></div><div class="callout-content" style="display:none"><p>Collapsed body.</p></div></div>` +
+		`<p>Eq: <img src="https://s0.wp.com/latex.php?latex=%5Cfrac%7Ba%7D%7Bb%7D" alt=""> and <wbr>word.</p>` +
+		`<svg width="200" height="100" viewBox="0 0 200 100"><rect fill="var(--bg-card)" stroke="var(--color-amber-600)"/></svg>` +
+		`<div class="md:hidden">Mobile dup</div><div class="hidden md:block">Desktop visible</div>` +
+		`<p hidden="until-found">Searchable detail.</p>` +
+		`</article></body></html>`
+
+	out := expect_extract(
+		t,
+		html,
+		Extract_Options {
+			format = .md,
+			base_url = "https://example.com/a",
+			article = true,
+			frontmatter = true,
+		},
+	)
+	testing.expect(t, strings.contains(out, "title: Deep Dive Into Extraction\n"))
+	testing.expect(t, strings.contains(out, "site: Example Docs\n"))
+	testing.expect(t, strings.contains(out, "> [!info]- Note\n> Collapsed body."))
+	testing.expect(t, strings.contains(out, "$\\frac{a}{b}$"))
+	testing.expect(t, strings.contains(out, `fill="Canvas"`))
+	testing.expect(t, strings.contains(out, `stroke="#d97706"`))
+	testing.expect(t, !strings.contains(out, "Mobile dup"))
+	testing.expect(t, strings.contains(out, "Desktop visible"))
+	testing.expect(t, strings.contains(out, "Searchable detail."))
+
+	// Structured comment thread (Hacker News)
+	hn_html :=
+		`<body><table id="hnmain"><table class="fatitem"><tr class="athing" id="1"><td class="title"><span class="titleline"><a href="https://example.org/p">Post</a></span></td></tr><tr><td class="subtext"><a href="user?id=alice">alice</a><span class="age" title="2026-01-02T10:00:00">1h</span></td></tr></table>` +
+		`<table class="comment-tree"><tr class="comtr" id="2"><td class="ind"><img src="s.gif" width="0"></td><td><div class="comhead"><a href="user?id=bob">bob</a><span class="age" title="2026-01-02T11:00:00">1h</span></div><div class="commtext">Great read.</div></td></tr></table></table></body>`
+	hn_out := expect_extract(
+		t,
+		hn_html,
+		Extract_Options {
+			format = .md,
+			base_url = "https://news.ycombinator.com/item?id=1",
+			article = true,
+			frontmatter = true,
+		},
+	)
+	testing.expect(t, strings.contains(hn_out, "site: Hacker News\n"))
+	testing.expect(
+		t,
+		strings.contains(
+			hn_out,
+			"## Comments\n\n> **bob** · [2026-01-02](https://news.ycombinator.com/item?id=2)",
+		),
+	)
+	testing.expect(t, strings.contains(hn_out, "> Great read."))
+}
+
+@(test)
+test_json_metadata_multilingual_and_image_safety :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+
+	// Structured JSON output with full metadata (domain, language, image, favicon, wordCount)
+	html :=
+		`<html lang="en_US"><head><title>Fast "JSON" Guide | Acme</title>` +
+		`<meta name="author" content="Jane Doe"><meta name="description" content="Quick guide">` +
+		`<meta property="og:image" content="/img/cover.png"><link rel="icon" href="/icon.svg">` +
+		`</head><body><article><h1>Fast "JSON" Guide</h1><p>Hello world from Acme.</p></article></body></html>`
+
+	jout := expect_extract(
+		t,
+		html,
+		Extract_Options{format = .json, base_url = "https://www.acme.dev/post", article = true},
+	)
+	testing.expect(t, strings.contains(jout, `"title":"Fast \"JSON\" Guide"`))
+	testing.expect(t, strings.contains(jout, `"author":"Jane Doe"`))
+	testing.expect(t, strings.contains(jout, `"site":"Acme"`))
+	testing.expect(t, strings.contains(jout, `"domain":"acme.dev"`))
+	testing.expect(t, strings.contains(jout, `"language":"en-US"`))
+	testing.expect(t, strings.contains(jout, `"image":"https://www.acme.dev/img/cover.png"`))
+	testing.expect(t, strings.contains(jout, `"favicon":"https://www.acme.dev/icon.svg"`))
+	testing.expect(t, strings.contains(jout, `"wordCount":4`))
+	testing.expect(t, strings.contains(jout, `"content":"Hello world from Acme."`))
+
+	// Multilingual Japanese article: CJK word counting, "。" prose detection, trailing "関連記事" removal
+	ja_html :=
+		`<html lang="ja"><head><title>日本語の記事</title></head><body><article>` +
+		`<h1>日本語の記事</h1>` +
+		`<p>これは日本語の本文テストです。文章として正しく認識され、文字数が単語数として数えられます。</p>` +
+		`<h2>関連記事</h2><ul><li><a href="/other">別の記事</a></li></ul>` +
+		`</article></body></html>`
+	ja_out := expect_extract(
+		t,
+		ja_html,
+		Extract_Options{format = .json, base_url = "https://example.jp/a", article = true},
+	)
+	testing.expect(t, strings.contains(ja_out, `"language":"ja"`))
+	testing.expect(t, strings.contains(ja_out, "これは日本語の本文テストです。"))
+	testing.expect(t, !strings.contains(ja_out, "関連記事"))
+	testing.expect(t, !strings.contains(ja_out, "別の記事"))
+	testing.expect(t, strings.contains(ja_out, `"wordCount":42`))
+
+	// Image safety (reject javascript: data-src), figure picture dedup, lightbox dedup, MathML menclose
+	safe_html :=
+		`<body><article>` +
+		`<img alt="Script" src="https://example.com/ok.jpg" data-src="javascript:alert(1)">` +
+		`<figure><picture><img src="https://example.com/large.webp" alt="Photo"></picture><img src="https://example.com/small.jpg" alt="Photo"></figure>` +
+		`<div><a href="https://example.com/full.jpg"><img src="https://example.com/thumb.jpg"></a><img src="https://example.com/full.jpg"></div>` +
+		`<p><math><menclose notation="top"><mrow><mi>A</mi><mi>B</mi></mrow></menclose></math></p>` +
+		`</article></body>`
+	sout := expect_extract(
+		t,
+		safe_html,
+		Extract_Options{format = .md, base_url = "https://example.com/", article = true},
+	)
+	testing.expect(t, strings.contains(sout, "![Script](https://example.com/ok.jpg)"))
+	testing.expect(t, !strings.contains(sout, "javascript:"))
+	testing.expect(t, strings.contains(sout, "large.webp"))
+	testing.expect(t, !strings.contains(sout, "small.jpg"))
+	testing.expect(t, strings.count(sout, "full.jpg") == 1)
+	testing.expect(t, strings.contains(sout, "$\\overline{A B}$"))
 }

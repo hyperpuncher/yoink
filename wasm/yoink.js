@@ -49,7 +49,8 @@ export async function loadYoink(wasmSource) {
 				(opts.full ? 2 : 0) |
 				(opts.raw ? 4 : 0) |
 				(opts.article ? 8 : 0) |
-				(opts.frontmatter ? 16 : 0);
+				(opts.frontmatter ? 16 : 0) |
+				(opts.format === "json" ? 32 : 0);
 
 			const rc = ex.yoink_extract(
 				hPtr,
@@ -72,6 +73,14 @@ export async function loadYoink(wasmSource) {
 				throw new Error(out || "yoink: extraction failed");
 			}
 			return out;
+		},
+		parse(html, opts = {}) {
+			const raw = this.extract(html, {
+				...opts,
+				article: opts.article ?? true,
+				format: "json",
+			});
+			return JSON.parse(raw);
 		},
 	};
 }

@@ -4,8 +4,8 @@ url > md
 
 ## features
 
-- ~630 KB native binary, zero third-party dependencies (links only `libcurl` + `libc`)
-- 445 KB (`~148 KB` gzip) freestanding `wasm32` package with zero host imports for Bun, Node, Deno, Workers, and browsers
+- ~650 KB native binary, zero third-party dependencies (links only `libcurl` + `libc`)
+- 449 KB (`~149 KB` gzip) freestanding `wasm32` package with zero host imports for Bun, Node, Deno, Workers, and browsers
 - strips scripts, styles, hidden elements, zero-width chars, and control chars by default
 - scopes to `<main>` automatically, with optional `--article`, `--frontmatter`, and CSS selector filtering
 - reads URLs, local files, or stdin (`-`), and passes `text/markdown` responses through directly
@@ -122,7 +122,7 @@ const md = yoink.extract(html, {
 	</picture>
 </div>
 
-> measured on Linux x86_64 (Arch) with 5 captured production pages (`en.wikipedia.org/wiki/Rust_(programming_language)`, `odin-lang.org/docs/overview/`, `docs.github.com`, `github.com/odin-lang/Odin`, `news.ycombinator.com`) replayed over loopback to remove network jitter, median of 3-7 runs, exact child `ru_maxrss` via `wait4`
+> measured on Linux x86_64 (Arch) with 10 real-world HTML fixtures from the `defuddle` test suite (268 KB total) replayed over loopback to remove network jitter, median of 2-3 runs per page, exact child `ru_maxrss` via `wait4`, and unicode token F1 against `defuddle` expected Markdown bodies
 
 ### wasm / typescript
 

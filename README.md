@@ -7,9 +7,11 @@ url > md
 - ~870 KB native binary, zero third-party dependencies (links only `libcurl` + `libc`)
 - 618 KB (`~205 KB` gzip) freestanding `wasm32` package with zero host imports for Bun, Node, Deno, Workers, and browsers
 - strips scripts, styles, hidden elements, zero-width chars, and control chars by default
-- scopes to `<main>` automatically, with optional `--article`, `--frontmatter`, and CSS selector filtering
-- reads URLs, local files, or stdin (`-`), and passes `text/markdown` responses through directly
-- fetches multiple URLs concurrently over multiplexed HTTP/2
+- scopes to `<main>` automatically, with `--article`, `--frontmatter`, `-f json`, and CSS selector filtering
+- extracts structured threads directly from DOM (Hacker News, Reddit, X, Mastodon, GitHub, Gmail, Substack)
+- preserves MathML/LaTeX equations, Obsidian/GitHub callouts, footnotes, code blocks, and content SVGs
+- CJK and multilingual prose detection, BCP 47 `language`, and CJK-aware `wordCount`
+- reads URLs, local files, or stdin (`-`), passes `text/markdown` through directly, and fetches concurrently over HTTP/2
 
 ## install
 
@@ -112,6 +114,15 @@ const md = yoink.extract(html, {
 });
 ```
 
+for Cloudflare Workers, Vite, or bundled environments, pass a pre-compiled `WebAssembly.Module`, `URL`, `Response`, or `Uint8Array`:
+
+```ts
+import { loadYoink } from "@hyperpuncher/yoink";
+import wasmModule from "@hyperpuncher/yoink/yoink.wasm";
+
+const yoink = await loadYoink(wasmModule);
+```
+
 ## benchmarks
 
 ### cli
@@ -162,5 +173,6 @@ just check
 just test
 just build release
 just wasm
+just test-wasm
 just bundle
 ```

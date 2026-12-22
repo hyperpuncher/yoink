@@ -4,8 +4,8 @@ url > md
 
 ## features
 
-- ~650 KB native binary, zero third-party dependencies (links only `libcurl` + `libc`)
-- 449 KB (`~149 KB` gzip) freestanding `wasm32` package with zero host imports for Bun, Node, Deno, Workers, and browsers
+- ~870 KB native binary, zero third-party dependencies (links only `libcurl` + `libc`)
+- 618 KB (`~205 KB` gzip) freestanding `wasm32` package with zero host imports for Bun, Node, Deno, Workers, and browsers
 - strips scripts, styles, hidden elements, zero-width chars, and control chars by default
 - scopes to `<main>` automatically, with optional `--article`, `--frontmatter`, and CSS selector filtering
 - reads URLs, local files, or stdin (`-`), and passes `text/markdown` responses through directly
@@ -60,35 +60,38 @@ yoink https://example.com
 # extract article with YAML frontmatter
 yoink https://example.com/post --article --frontmatter
 
+# extract article and metadata as JSON
+yoink https://example.com/post --article -f json
+
 # filter by CSS selector
 yoink https://example.com -s "article p"
 
 # convert piped HTML from stdin
 curl -sS https://example.com | yoink - --base-url https://example.com
 
-# write to file (format inferred from extension: .md or .html)
+# write to file (format inferred from extension: .md, .html, or .json)
 yoink https://example.com -o page.md
 
 # fetch multiple URLs concurrently into a directory
 yoink https://example.com/a https://example.com/b --out-dir ./pages -c 8
 ```
 
-| option                    | description                                             |
-| ------------------------- | ------------------------------------------------------- |
-| `-o, --output <path>`     | write single-URL output to file                         |
-| `--out-dir <dir>`         | write one file per URL into directory                   |
-| `-s, --select <selector>` | CSS selector to extract matching elements               |
-| `-f, --format <fmt>`      | output format: `md` or `html` (default: `md`)           |
-| `-H, --header <hdr>`      | add custom HTTP header (repeatable)                     |
-| `--base-url <url>`        | base URL for relative links (stdin or local files)      |
-| `-c, --concurrency <n>`   | max parallel transfers for multiple URLs (default: `8`) |
-| `--timeout <secs>`        | request timeout in seconds (default: `30`)              |
-| `--proxy <url>`           | HTTP or SOCKS proxy URL                                 |
-| `--article`               | prefer `<article>` and strip nav/aside/footer/header    |
-| `--frontmatter`           | prepend YAML frontmatter (title, author, date, url)     |
-| `--full`                  | extract full `<body>` instead of `<main>`               |
-| `--raw`                   | disable default sanitization                            |
-| `--version`               | show version                                            |
+| option                    | description                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------- |
+| `-o, --output <path>`     | write single-URL output to file                                                                   |
+| `--out-dir <dir>`         | write one file per URL into directory                                                             |
+| `-s, --select <selector>` | CSS selector to extract matching elements                                                         |
+| `-f, --format <fmt>`      | output format: `md`, `html`, or `json` (default: `md`)                                            |
+| `-H, --header <hdr>`      | add custom HTTP header (repeatable)                                                               |
+| `--base-url <url>`        | base URL for relative links (stdin or local files)                                                |
+| `-c, --concurrency <n>`   | max parallel transfers for multiple URLs (default: `8`)                                           |
+| `--timeout <secs>`        | request timeout in seconds (default: `30`)                                                        |
+| `--proxy <url>`           | HTTP or SOCKS proxy URL                                                                           |
+| `--article`               | prefer `<article>` and strip nav/aside/footer/header                                              |
+| `--frontmatter`           | prepend YAML frontmatter (title, author, date, domain, language, image, favicon, word_count, url) |
+| `--full`                  | extract full `<body>` instead of `<main>`                                                         |
+| `--raw`                   | disable default sanitization                                                                      |
+| `--version`               | show version                                                                                      |
 
 ### typescript / wasm
 
@@ -97,6 +100,11 @@ import { loadYoink } from "@hyperpuncher/yoink";
 
 const yoink = await loadYoink();
 const html = await fetch("https://example.com").then((r) => r.text());
+// structured metadata + clean markdown content
+const doc = yoink.parse(html, { baseUrl: "https://example.com" });
+// { title, author, description, published, site, domain, language, image, favicon, url, wordCount, content }
+
+// or raw markdown / html / json string output
 const md = yoink.extract(html, {
 	baseUrl: "https://example.com",
 	article: true,
@@ -122,7 +130,7 @@ const md = yoink.extract(html, {
 	</picture>
 </div>
 
-> measured on Linux x86_64 (Arch) with 10 real-world HTML fixtures from the `defuddle` test suite (268 KB total) replayed over loopback to remove network jitter, median of 2-3 runs per page, exact child `ru_maxrss` via `wait4`, and unicode token F1 against `defuddle` expected Markdown bodies
+> measured on Linux x86_64 (Arch) across a uniform 50-fixture stride (every 5th sorted fixture) of the 250-page `defuddle` test suite (374 KB HTML) replayed over loopback HTTP to remove network jitter, exact child wall time and `ru_maxrss` via `posix_spawn` + `wait4`, and unicode token F1 against `defuddle` expected Markdown bodies
 
 ### wasm / typescript
 

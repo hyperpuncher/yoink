@@ -31,7 +31,7 @@ jobs:
               run: |
                   read -ra apt_opts <<< "$APT_OPTS"
                   sudo apt-get "${apt_opts[@]}" update
-                  sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends just shellcheck
+                  sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends just lld shellcheck
             - uses: laytan/setup-odin@v2
               with:
                   token: ${{ github.token }}

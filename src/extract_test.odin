@@ -101,6 +101,7 @@ test_markdown_formatting_and_urls :: proc(t: ^testing.T) {
 		"<p><a href='/docs/start'>Docs | Start</a><a href='next.html'>Next</a> <a href='javascript:void(0)'>NoJS</a></p>" +
 		"<p><img src='/logo.png' alt='Logo'><img src='/spacer.gif' alt=''><img src='data:image/gif;base64,AA==' data-src='/lazy.jpg' alt='Lazy'><img srcset='/small.png 1x, /big.png 2x' alt='Srcset'></p>" +
 		"<figure><picture><source srcset='/hero.webp 1x'><img src='data:image/gif;base64,AA==' alt='Hero'></picture><figcaption>Figure caption</figcaption></figure>" +
+		"<noscript>Enable JS<img src='/fallback.png' alt='Fallback'></noscript>" +
 		"<blockquote><p>Quoted line</p></blockquote>" +
 		"<pre><code class='language-odin'>main :: proc() {\n\treturn\n}</code></pre>" +
 		"<ul><li>Alpha</li><li>Beta<ol><li>Sub 1</li><li>Sub 2</li></ol></li></ul>" +
@@ -135,6 +136,8 @@ test_markdown_formatting_and_urls :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(out, "![Srcset](https://example.com/small.png)"))
 	testing.expect(t, strings.contains(out, "![Hero](https://example.com/hero.webp)"))
 	testing.expect(t, strings.contains(out, "*Figure caption*"))
+	testing.expect(t, strings.contains(out, "![Fallback](https://example.com/fallback.png)"))
+	testing.expect(t, !strings.contains(out, "Enable JS"))
 	testing.expect(t, strings.contains(out, "> Quoted line"))
 	testing.expect(t, strings.contains(out, "```odin\nmain :: proc()"))
 	testing.expect(t, strings.contains(out, "- Alpha"))
@@ -458,7 +461,7 @@ test_frontmatter_opt_in :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(with_fm, "---\n\n# Hello"))
 
 	// JSON-LD metadata fallback, <base href>, and Persian ZWNJ preservation
-	ld_html := `<html><head><base href="/sub/"><script type="application/ld+json">{"headline":"LD Title","datePublished":"2026-03-04","author":{"name":"Ali"}}</script></head><body><main><p>می‌شود a‌b <a href="page.html">Link</a></p></main></body></html>`
+	ld_html := `<html><head><base href="/sub/"><script type="application/ld+json">{"headline":"LD Title","datePublished":"2026-03-04"}</script></head><body><main><a rel="author" href="/ali">Ali</a><p>می‌شود a‌b <a href="page.html">Link</a></p></main></body></html>`
 	ld_out, err3 := extract_content(
 		ld_html,
 		Extract_Options{format = .md, base_url = "https://example.com/", frontmatter = true},

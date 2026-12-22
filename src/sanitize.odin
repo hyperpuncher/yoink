@@ -15,7 +15,11 @@ sanitize_dom :: proc(doc: ^Document, root: Node_ID) {
 		case .Comment:
 			node_remove(doc, child)
 		case .Element:
-			if is_noise_or_hidden_element(doc, child) {
+			if doc.nodes[child].tag == "noscript" {
+				if !keep_only_noscript_imgs(doc, child) {
+					node_remove(doc, child)
+				}
+			} else if is_noise_or_hidden_element(doc, child) {
 				node_remove(doc, child)
 			} else {
 				sanitize_dom(doc, child)
@@ -24,6 +28,23 @@ sanitize_dom :: proc(doc: ^Document, root: Node_ID) {
 		}
 		child = next
 	}
+}
+
+@(private = "file")
+keep_only_noscript_imgs :: proc(doc: ^Document, id: Node_ID) -> bool {
+	kept := false
+	child := doc.nodes[id].first_child
+	for child != NO_NODE {
+		next := doc.nodes[child].next
+		n := &doc.nodes[child]
+		if n.kind == .Element && n.tag == "img" && !is_noise_or_hidden_element(doc, child) {
+			kept = true
+		} else {
+			node_remove(doc, child)
+		}
+		child = next
+	}
+	return kept
 }
 
 is_open_shadow_template :: proc(doc: ^Document, id: Node_ID) -> bool {

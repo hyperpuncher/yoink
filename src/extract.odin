@@ -371,8 +371,25 @@ extract_metadata_walk :: proc(doc: ^Document, id: Node_ID, meta: ^[Meta_Field]st
 					meta[.published] = strings.trim_space(dt)
 				}
 			}
+		case "a":
+			if len(meta[.author]) == 0 {
+				if rel, ok := elem_attr(doc, id, "rel"); ok {
+					it := rel
+					for tok in strings.fields_iterator(&it) {
+						if strings.equal_fold(tok, "author") {
+							txt := strings.trim_space(
+								collect_raw_text(doc, id, true, context.temp_allocator),
+							)
+							if len(txt) > 0 && !strings.contains(txt, "://") {
+								meta[.author] = txt
+							}
+							return
+						}
+					}
+				}
+			}
 		case "body":
-			if len(meta[.published]) > 0 {
+			if len(meta[.published]) > 0 && len(meta[.author]) > 0 {
 				return
 			}
 		case "script":

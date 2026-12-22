@@ -210,7 +210,7 @@ emit_node :: proc(w: ^MD_Writer, id: Node_ID) {
 emit_element :: proc(w: ^MD_Writer, id: Node_ID) {
 	tag := w.doc.nodes[id].tag
 	switch tag {
-	case "script", "style", "noscript", "svg", "head":
+	case "script", "style", "svg", "head":
 		return
 	case "template":
 		if is_open_shadow_template(w.doc, id) {

@@ -36,6 +36,7 @@ Document :: struct {
 	attrs:     [dynamic]Attr,
 	owned_str: [dynamic]string,
 	body:      Node_ID,
+	has_math:  bool,
 	allocator: runtime.Allocator,
 }
 
@@ -96,11 +97,6 @@ elem_attr :: proc(doc: ^Document, id: Node_ID, name: string) -> (val: string, ok
 		}
 	}
 	return "", false
-}
-
-elem_has_attr :: proc(doc: ^Document, id: Node_ID, name: string) -> bool {
-	_, ok := elem_attr(doc, id, name)
-	return ok
 }
 
 parse_html :: proc(html: string, allocator := context.allocator) -> Document {
@@ -202,6 +198,8 @@ parse_html :: proc(html: string, allocator := context.allocator) -> Document {
 
 			if tag == "body" && doc.body == NO_NODE {
 				doc.body = eid
+			} else if tag == "math" {
+				doc.has_math = true
 			}
 
 			if !self_closing && !is_void_tag(tag) {
@@ -664,7 +662,6 @@ closes_paragraph :: proc(tag: string) -> bool {
 	return false
 }
 
-@(private = "file")
 is_void_tag :: proc(tag: string) -> bool {
 	switch tag {
 	case "area",
@@ -773,7 +770,6 @@ is_tag_name_char :: #force_inline proc(c: u8) -> bool {
 	return (ASCII_TABLE[c] & CHAR_TAG) != 0
 }
 
-@(private = "file")
 write_escaped_html_text :: proc(b: ^strings.Builder, s: string) {
 	if !strings.contains_any(s, "&<>") {
 		strings.write_string(b, s)
@@ -793,7 +789,6 @@ write_escaped_html_text :: proc(b: ^strings.Builder, s: string) {
 	}
 }
 
-@(private = "file")
 write_escaped_attr_val :: proc(b: ^strings.Builder, s: string) {
 	if !strings.contains_any(s, "&\"") {
 		strings.write_string(b, s)

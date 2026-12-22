@@ -38,7 +38,7 @@ Options:
 	-o, --output <path>       Write single-URL output to file instead of stdout
 	    --out-dir <dir>       Write one file per URL into directory
 	-s, --select <selector>   CSS selector to extract matching elements
-	-f, --format <fmt>        Output format: md, html (default: md, or inferred from -o)
+	-f, --format <fmt>        Output format: md, html, json (default: md, or inferred from -o)
 	-H, --header <hdr>        Add custom HTTP header (repeatable)
 	    --base-url <url>      Base URL for relative links (stdin or local files)
 	-c, --concurrency <n>     Max parallel transfers for multiple URLs (default: 8)
@@ -255,6 +255,8 @@ parse_format :: proc(s: string) -> (Output_Format, bool) {
 		return .md, true
 	case "html", "htm":
 		return .html, true
+	case "json":
+		return .json, true
 	}
 	return .md, false
 }
@@ -265,6 +267,8 @@ format_extension :: proc(f: Output_Format) -> string {
 		return ".md"
 	case .html:
 		return ".html"
+	case .json:
+		return ".json"
 	}
 	return ".md"
 }
@@ -273,6 +277,9 @@ infer_format_from_path :: proc(path: string) -> Output_Format {
 	ext := filepath.ext(path)
 	if strings.equal_fold(ext, ".html") || strings.equal_fold(ext, ".htm") {
 		return .html
+	}
+	if strings.equal_fold(ext, ".json") {
+		return .json
 	}
 	return .md
 }

@@ -322,7 +322,6 @@ matches_attr :: proc(doc: ^Document, node: Node_ID, a: Attr_Matcher) -> bool {
 	return false
 }
 
-@(private = "file")
 has_whitespace_token :: proc(list: string, want: string) -> bool {
 	it := list
 	for tok in strings.fields_iterator(&it) {
@@ -333,7 +332,6 @@ has_whitespace_token :: proc(list: string, want: string) -> bool {
 	return false
 }
 
-@(private = "file")
 prev_element_sibling :: proc(doc: ^Document, id: Node_ID) -> Node_ID {
 	cur := doc.nodes[id].prev
 	for cur != NO_NODE {

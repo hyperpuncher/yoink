@@ -4,7 +4,9 @@ import "core:strings"
 import "core:unicode"
 
 // Remove noise tags, HTML comments, and CSS/ARIA-hidden elements in place.
-sanitize_dom :: proc(doc: ^Document, root: Node_ID) {
+// When keep_large_hidden is true (sparse SSR/SPA fallback), preserves hidden/aria-hidden
+// containers with >= MAIN_MIN_TEXT_BYTES of prose while still stripping scripts, styles, and tiny hidden snippets.
+sanitize_dom :: proc(doc: ^Document, root: Node_ID, keep_large_hidden := false) {
 	if root == NO_NODE {
 		return
 	}
@@ -15,14 +17,23 @@ sanitize_dom :: proc(doc: ^Document, root: Node_ID) {
 		case .Comment:
 			node_remove(doc, child)
 		case .Element:
-			if doc.nodes[child].tag == "noscript" {
+			tag := doc.nodes[child].tag
+			if tag == "noscript" {
 				if !keep_only_noscript_imgs(doc, child) {
 					node_remove(doc, child)
 				}
-			} else if is_noise_or_hidden_element(doc, child) {
+			} else if is_always_noise_tag(doc, child) {
 				node_remove(doc, child)
+			} else if is_hidden_element(doc, child) &&
+			   !should_preserve_hidden(doc, child) &&
+			   !(tag == "svg" && is_content_svg(doc, child)) {
+				if keep_large_hidden && has_at_least_text_bytes(doc, child, MAIN_MIN_TEXT_BYTES) {
+					sanitize_dom(doc, child, true)
+				} else {
+					node_remove(doc, child)
+				}
 			} else {
-				sanitize_dom(doc, child)
+				sanitize_dom(doc, child, keep_large_hidden)
 			}
 		case .Text, .Document:
 		}
@@ -32,6 +43,23 @@ sanitize_dom :: proc(doc: ^Document, root: Node_ID) {
 
 @(private = "file")
 keep_only_noscript_imgs :: proc(doc: ^Document, id: Node_ID) -> bool {
+	// Skip <noscript><img> fallback when its parent (e.g. <figure>/<div>) already has a real <img> sibling.
+	if p := doc.nodes[id].parent;
+	   p != NO_NODE &&
+	   doc.nodes[p].tag != "body" &&
+	   doc.nodes[p].tag != "main" &&
+	   doc.nodes[p].tag != "article" {
+		sib := doc.nodes[p].first_child
+		for sib != NO_NODE {
+			if sib != id && doc.nodes[sib].kind == .Element {
+				img := doc.nodes[sib].tag == "img" ? sib : find_first_tag(doc, sib, "img")
+				if img != NO_NODE && len(resolve_image_src(doc, img)) > 0 {
+					return false
+				}
+			}
+			sib = doc.nodes[sib].next
+		}
+	}
 	kept := false
 	child := doc.nodes[id].first_child
 	for child != NO_NODE {
@@ -54,18 +82,177 @@ is_open_shadow_template :: proc(doc: ^Document, id: Node_ID) -> bool {
 	return false
 }
 
-is_noise_or_hidden_element :: proc(doc: ^Document, id: Node_ID) -> bool {
-	n := &doc.nodes[id]
-	is_dialog := false
-	switch n.tag {
-	case "script", "style", "noscript", "svg":
+parse_px_int :: proc(s: string) -> int {
+	t := strings.trim_space(s)
+	if strings.has_suffix(t, "px") {
+		t = strings.trim_space(t[:len(t) - 2])
+	}
+	if len(t) == 0 {
+		return 0
+	}
+	val := 0
+	for i in 0 ..< len(t) {
+		c := t[i]
+		if c >= '0' && c <= '9' {
+			val = val * 10 + int(c - '0')
+		} else if c == '.' && i > 0 {
+			break
+		} else {
+			return 0
+		}
+	}
+	return val
+}
+
+is_content_svg :: proc(doc: ^Document, id: Node_ID) -> bool {
+	w_str, has_w := elem_attr(doc, id, "width")
+	h_str, has_h := elem_attr(doc, id, "height")
+	if has_w && (strings.contains(w_str, "em") || strings.contains(w_str, "ex")) {
+		return false
+	}
+	if has_w && has_h && parse_px_int(w_str) >= 100 && parse_px_int(h_str) >= 50 {
 		return true
+	}
+	if !has_w && !has_h {
+		// Reject icon SVGs inside links, buttons, headings, or admonition/icon wrappers
+		p := doc.nodes[id].parent
+		for depth := 0; p != NO_NODE && depth < 4; depth += 1 {
+			pn := &doc.nodes[p]
+			if pn.tag == "a" ||
+			   pn.tag == "button" ||
+			   pn.tag == "h1" ||
+			   pn.tag == "h2" ||
+			   pn.tag == "h3" {
+				return false
+			}
+			if cls, cok := elem_attr(doc, p, "class");
+			   cok &&
+			   (contains_fold(cls, "icon") ||
+					   contains_fold(cls, "admonition") ||
+					   contains_fold(cls, "callout") ||
+					   contains_fold(cls, "lightbox")) {
+				return false
+			}
+			p = pn.parent
+		}
+	}
+	if (!has_w && !has_h) || (has_w && strings.has_suffix(strings.trim_space(w_str), "%")) {
+		if vb, ok := elem_attr(doc, id, "viewbox"); ok {
+			it := vb
+			nums: [4]int
+			n := 0
+			for tok in strings.fields_iterator(&it) {
+				if n < 4 {
+					nums[n] = parse_px_int(tok)
+					n += 1
+				}
+			}
+			if n == 4 && nums[2] >= 100 && nums[3] >= 50 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+is_math_script :: proc(doc: ^Document, id: Node_ID) -> bool {
+	if typ, ok := elem_attr(doc, id, "type"); ok {
+		return contains_fold(typ, "math/tex")
+	}
+	return false
+}
+
+is_always_noise_tag :: proc(doc: ^Document, id: Node_ID) -> bool {
+	switch doc.nodes[id].tag {
+	case "script":
+		return !is_math_script(doc, id)
+	case "style", "noscript":
+		return true
+	case "svg":
+		return !is_content_svg(doc, id)
 	case "template":
 		return !is_open_shadow_template(doc, id)
-	case "dialog":
-		is_dialog = true
 	}
+	return false
+}
 
+// Zero-allocation ASCII case-insensitive substring match.
+contains_fold :: proc(s: string, needle: string) -> bool {
+	if len(needle) == 0 {
+		return true
+	}
+	if len(needle) > len(s) {
+		return false
+	}
+	limit := len(s) - len(needle)
+	for i in 0 ..= limit {
+		if strings.equal_fold(s[i:i + len(needle)], needle) {
+			return true
+		}
+	}
+	return false
+}
+
+is_footnote_element :: proc(doc: ^Document, id: Node_ID) -> bool {
+	n := &doc.nodes[id]
+	if n.attr_count > 0 {
+		for a in doc.attrs[n.attr_start:n.attr_start + n.attr_count] {
+			switch a.name {
+			case "role":
+				r := strings.trim_space(a.value)
+				if strings.equal_fold(r, "doc-endnotes") ||
+				   strings.equal_fold(r, "doc-endnote") ||
+				   strings.equal_fold(r, "doc-footnote") {
+					return true
+				}
+			case "class":
+				if contains_fold(a.value, "footnote") || contains_fold(a.value, "fna-content") {
+					return true
+				}
+			}
+		}
+	}
+	return n.tag == "aside" && find_first_tag(doc, id, "ol") != NO_NODE
+}
+
+should_preserve_hidden :: proc(doc: ^Document, id: Node_ID) -> bool {
+	if is_footnote_element(doc, id) {
+		return true
+	}
+	n := &doc.nodes[id]
+	if n.tag == "math" {
+		return true
+	}
+	if n.tag == "div" {
+		if el_id, ok := elem_attr(doc, id, "id");
+		   ok &&
+		   len(el_id) >= 3 &&
+		   el_id[0] == 'S' &&
+		   el_id[1] == ':' &&
+		   is_ascii_digits(el_id[2:]) {
+			return true
+		}
+	}
+	if cls, ok := elem_attr(doc, id, "class"); ok {
+		if contains_fold(cls, "callout-content") ||
+		   contains_fold(cls, "katex-mathml") ||
+		   contains_fold(cls, "mjx_assistive_mathml") {
+			return true
+		}
+	}
+	if doc.has_math {
+		return find_first_tag(doc, id, "math") != NO_NODE
+	}
+	return false
+}
+
+is_noise_or_hidden_element :: proc(doc: ^Document, id: Node_ID) -> bool {
+	return is_always_noise_tag(doc, id) || is_hidden_element(doc, id)
+}
+
+is_hidden_element :: proc(doc: ^Document, id: Node_ID) -> bool {
+	n := &doc.nodes[id]
+	is_dialog := n.tag == "dialog"
 	if n.attr_count == 0 {
 		return is_dialog
 	}
@@ -73,7 +260,11 @@ is_noise_or_hidden_element :: proc(doc: ^Document, id: Node_ID) -> bool {
 	has_open := false
 	for a in doc.attrs[n.attr_start:n.attr_start + n.attr_count] {
 		switch a.name {
-		case "hidden", "popover":
+		case "hidden":
+			if !strings.equal_fold(strings.trim_space(a.value), "until-found") {
+				return true
+			}
+		case "popover":
 			return true
 		case "open":
 			has_open = true
@@ -85,9 +276,48 @@ is_noise_or_hidden_element :: proc(doc: ^Document, id: Node_ID) -> bool {
 			if style_hides_element(a.value) {
 				return true
 			}
+		case "class":
+			if class_hides_element(a.value) {
+				return true
+			}
 		}
 	}
 	return is_dialog && !has_open
+}
+
+// Detect Tailwind/utility hidden classes ("hidden", "invisible", "md:hidden", "sm:hidden")
+// unless paired with a responsive show class ("md:block", "lg:flex", "sm:grid", etc.).
+@(private = "file")
+class_hides_element :: proc(cls: string) -> bool {
+	if len(cls) == 0 {
+		return false
+	}
+	has_hide := false
+	it := cls
+	for tok in strings.fields_iterator(&it) {
+		if colon := strings.last_index_byte(tok, ':'); colon >= 0 {
+			val := tok[colon + 1:]
+			if val == "block" ||
+			   val == "inline-block" ||
+			   val == "inline" ||
+			   val == "flex" ||
+			   val == "inline-flex" ||
+			   val == "grid" ||
+			   val == "table" ||
+			   val == "contents" ||
+			   val == "visible" {
+				return false
+			}
+			if !strings.contains_any(tok, "[") &&
+			   !contains_fold(tok, "empty:") &&
+			   (val == "hidden" || val == "invisible") {
+				has_hide = true
+			}
+		} else if tok == "hidden" || tok == "invisible" {
+			has_hide = true
+		}
+	}
+	return has_hide
 }
 
 // Parse inline CSS style declarations safely, ignoring comments, quoted strings, and url().

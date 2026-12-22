@@ -12,6 +12,7 @@ WASM_Flag :: enum u32 {
 	Raw         = 2,
 	Article     = 3,
 	Frontmatter = 4,
+	JSON        = 5,
 }
 
 @(private = "file")
@@ -88,7 +89,7 @@ yoink_extract :: proc "c" (
 
 	flags := transmute(WASM_Flags)raw_flags
 	opts := Extract_Options {
-		format       = .HTML in flags ? .html : .md,
+		format       = .JSON in flags ? .json : (.HTML in flags ? .html : .md),
 		css_selector = str_from_parts(sel_ptr, sel_len),
 		base_url     = str_from_parts(base_ptr, base_len),
 		content_type = str_from_parts(ct_ptr, ct_len),

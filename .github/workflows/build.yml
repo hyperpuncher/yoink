@@ -44,6 +44,7 @@ jobs:
               with:
                   name: yoink-wasm
                   path: wasm/yoink.wasm
+                  archive: false
                   if-no-files-found: error
 
     build:

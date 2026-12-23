@@ -201,13 +201,24 @@ probe_site_markers :: proc(doc: ^Document, id: Node_ID, m: ^Site_Markers) {
 }
 
 @(private = "file")
-node_text_trimmed :: #force_inline proc(doc: ^Document, id: Node_ID) -> string {
-	return strings.trim_space(collect_raw_text(doc, id, true, context.temp_allocator))
+node_md_trimmed :: #force_inline proc(doc: ^Document, id: Node_ID, base_url: string) -> string {
+	return strings.trim_space(node_to_markdown(doc, id, base_url, true, context.temp_allocator))
 }
 
 @(private = "file")
-node_md_trimmed :: #force_inline proc(doc: ^Document, id: Node_ID, base_url: string) -> string {
-	return strings.trim_space(node_to_markdown(doc, id, base_url, true, context.temp_allocator))
+finish_thread_md :: proc(
+	main_body: string,
+	comments: []Comment_Item,
+	with_heading: bool,
+	allocator := context.allocator,
+) -> string {
+	b := strings.builder_make(0, len(main_body) + 1024, allocator)
+	if len(main_body) > 0 {
+		strings.write_string(&b, main_body)
+	}
+	write_comments_section(&b, comments, with_heading)
+	strings.write_byte(&b, '\n')
+	return strings.to_string(b)
 }
 
 @(private = "file")
@@ -628,13 +639,7 @@ extract_old_reddit :: proc(
 		}
 	}
 
-	b := strings.builder_make(0, 2048, allocator)
-	if len(post_body) > 0 {
-		strings.write_string(&b, post_body)
-	}
-	write_comments_section(&b, comments[:], true)
-	strings.write_byte(&b, '\n')
-	return strings.to_string(b), meta
+	return finish_thread_md(post_body, comments[:], true, allocator), meta
 }
 
 @(private = "file")
@@ -728,10 +733,7 @@ extract_gmail_thread :: proc(
 	}
 	meta.author = msgs[0].author
 
-	b := strings.builder_make(0, 2048, allocator)
-	write_comments_section(&b, msgs[:], false)
-	strings.write_byte(&b, '\n')
-	return strings.to_string(b), meta
+	return finish_thread_md("", msgs[:], false, allocator), meta
 }
 
 @(private = "file")
@@ -791,15 +793,11 @@ strip_gmail_quotes :: proc(doc: ^Document, id: Node_ID) {
 		if n.kind == .Element {
 			drop := false
 			if n.tag == "blockquote" {
-				if t, ok := elem_attr(doc, ch, "type"); ok && strings.equal_fold(t, "cite") {
-					drop = true
-				} else if st, ok2 := elem_attr(doc, ch, "style");
-				   ok2 && contains_fold(st, "border-left") {
-					drop = true
-				}
-			} else if has_class_token(doc, ch, "moz-cite-prefix") ||
-			   has_class_token(doc, ch, "yahoo_quoted") {
-				drop = true
+				t := elem_attr(doc, ch, "type") or_else ""
+				st := elem_attr(doc, ch, "style") or_else ""
+				drop = strings.equal_fold(t, "cite") || contains_fold(st, "border-left")
+			} else {
+				drop = has_any_class(doc, ch, "moz-cite-prefix", "yahoo_quoted")
 			}
 			if drop {
 				node_remove(doc, ch)
@@ -883,11 +881,7 @@ extract_x_tweets :: proc(
 		)
 	}
 
-	b := strings.builder_make(0, 2048, allocator)
-	strings.write_string(&b, main_body)
-	write_comments_section(&b, comments[:], true)
-	strings.write_byte(&b, '\n')
-	return strings.to_string(b), meta
+	return finish_thread_md(main_body, comments[:], true, allocator), meta
 }
 
 @(private = "file")
@@ -1216,11 +1210,7 @@ extract_x_2026_thread :: proc(
 		published = iso_date_prefix(main_dt),
 		url       = base_url,
 	}
-	b := strings.builder_make(0, len(main_body) + 1024, allocator)
-	strings.write_string(&b, main_body)
-	write_comments_section(&b, comments[:], true)
-	strings.write_byte(&b, '\n')
-	return strings.to_string(b), meta
+	return finish_thread_md(main_body, comments[:], true, allocator), meta
 }
 
 @(private = "file")

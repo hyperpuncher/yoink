@@ -76,10 +76,8 @@ keep_only_noscript_imgs :: proc(doc: ^Document, id: Node_ID) -> bool {
 }
 
 is_open_shadow_template :: proc(doc: ^Document, id: Node_ID) -> bool {
-	if mode, ok := elem_attr(doc, id, "shadowrootmode"); ok {
-		return strings.equal_fold(strings.trim_space(mode), "open")
-	}
-	return false
+	mode := elem_attr(doc, id, "shadowrootmode") or_return
+	return strings.equal_fold(strings.trim_space(mode), "open")
 }
 
 parse_px_int :: proc(s: string) -> int {
@@ -156,10 +154,8 @@ is_content_svg :: proc(doc: ^Document, id: Node_ID) -> bool {
 }
 
 is_math_script :: proc(doc: ^Document, id: Node_ID) -> bool {
-	if typ, ok := elem_attr(doc, id, "type"); ok {
-		return contains_fold(typ, "math/tex")
-	}
-	return false
+	typ := elem_attr(doc, id, "type") or_return
+	return contains_fold(typ, "math/tex")
 }
 
 is_always_noise_tag :: proc(doc: ^Document, id: Node_ID) -> bool {
@@ -233,12 +229,9 @@ should_preserve_hidden :: proc(doc: ^Document, id: Node_ID) -> bool {
 			return true
 		}
 	}
-	if cls, ok := elem_attr(doc, id, "class"); ok {
-		if contains_fold(cls, "callout-content") ||
-		   contains_fold(cls, "katex-mathml") ||
-		   contains_fold(cls, "mjx_assistive_mathml") {
-			return true
-		}
+	if cls, ok := elem_attr(doc, id, "class");
+	   ok && any_contains_fold(cls, "callout-content", "katex-mathml", "mjx_assistive_mathml") {
+		return true
 	}
 	if doc.has_math {
 		return find_first_tag(doc, id, "math") != NO_NODE

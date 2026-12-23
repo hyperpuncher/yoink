@@ -586,66 +586,66 @@ extract_metadata_walk :: proc(doc: ^Document, id: Node_ID, meta: ^[Meta_Field]st
 			}
 		case "title":
 			if len(meta[.title]) == 0 {
-				meta[.title] = strings.trim_space(
-					collect_raw_text(doc, id, true, context.temp_allocator),
-				)
+				meta[.title] = node_text_trimmed(doc, id)
 			}
 			return
 		case "meta":
-			content, has_content := elem_attr(doc, id, "content")
-			content = strings.trim_space(content)
-			if !has_content || len(content) == 0 {
+			content := strings.trim_space(elem_attr(doc, id, "content") or_else "")
+			key := strings.trim_space(
+				elem_attr(doc, id, "property") or_else (elem_attr(
+						doc,
+						id,
+						"name",
+					) or_else (elem_attr(doc, id, "itemprop") or_else "")),
+			)
+			if len(content) == 0 || len(key) == 0 {
 				return
 			}
-			key, has_key := elem_attr(doc, id, "property")
-			if !has_key || len(key) == 0 {
-				key, has_key = elem_attr(doc, id, "name")
-			}
-			if !has_key || len(key) == 0 {
-				key, has_key = elem_attr(doc, id, "itemprop")
-			}
-			if !has_key || len(key) == 0 {
-				return
-			}
-			key = strings.trim_space(key)
 			if equal_any_fold(key, "og:title", "twitter:title") {
-				// Avoid replacing a descriptive <title> with a short brand-name og:title (e.g. "Example AI")
 				if len(meta[.title]) == 0 ||
 				   len(content) * 2 >= len(meta[.title]) ||
 				   count_words(content) >= 4 {
 					meta[.title] = content
 				}
-			} else if len(meta[.author]) == 0 &&
-			   equal_any_fold(key, "author", "article:author") &&
-			   !strings.contains(content, "://") {
-				meta[.author] = content
-			} else if len(meta[.description]) == 0 &&
-			   equal_any_fold(key, "description", "og:description", "twitter:description") {
-				meta[.description] = content
-			} else if len(meta[.published]) == 0 &&
-			   equal_any_fold(
-				   key,
-				   "article:published_time",
-				   "datePublished",
-				   "pubdate",
-				   "publish_date",
-				   "date",
-			   ) {
-				meta[.published] = content
-			} else if len(meta[.site]) == 0 && strings.equal_fold(key, "og:site_name") {
-				meta[.site] = content
-			} else if len(meta[.image]) == 0 &&
-			   equal_any_fold(key, "og:image", "twitter:image", "sailthru.image.full") {
-				meta[.image] = content
-			} else if len(meta[.favicon]) == 0 && strings.equal_fold(key, "og:image:favicon") {
-				meta[.favicon] = content
-			} else if len(meta[.language]) == 0 &&
-			   equal_any_fold(key, "content-language", "og:locale") {
+				return
+			}
+			if len(meta[.language]) == 0 && equal_any_fold(key, "content-language", "og:locale") {
 				if clean := normalize_lang_tag(content); len(clean) > 0 {
 					meta[.language] = clean
 				}
-			} else if len(meta[.url]) == 0 && strings.equal_fold(key, "og:url") {
-				meta[.url] = content
+				return
+			}
+			Meta_Rule :: struct {
+				key:   string,
+				field: Meta_Field,
+			}
+			@(rodata, static)
+			META_RULES := [?]Meta_Rule {
+				{"author", .author},
+				{"article:author", .author},
+				{"description", .description},
+				{"og:description", .description},
+				{"twitter:description", .description},
+				{"article:published_time", .published},
+				{"datePublished", .published},
+				{"pubdate", .published},
+				{"publish_date", .published},
+				{"date", .published},
+				{"og:site_name", .site},
+				{"og:image", .image},
+				{"twitter:image", .image},
+				{"sailthru.image.full", .image},
+				{"og:image:favicon", .favicon},
+				{"og:url", .url},
+			}
+			for rule in META_RULES {
+				if len(meta[rule.field]) == 0 && strings.equal_fold(key, rule.key) {
+					if rule.field == .author && strings.contains(content, "://") {
+						return
+					}
+					meta[rule.field] = content
+					return
+				}
 			}
 			return
 		case "link":
@@ -1022,7 +1022,7 @@ is_article_chrome :: proc(doc: ^Document, id: Node_ID) -> bool {
 				return !has_at_least_text_bytes(doc, id, MAIN_MIN_TEXT_BYTES)
 			}
 		case "aria-label":
-			if contains_fold(a.value, "voiceover") || contains_fold(a.value, "audio player") {
+			if any_contains_fold(a.value, "voiceover", "audio player") {
 				return true
 			}
 		case "class":
@@ -1100,8 +1100,7 @@ is_article_chrome :: proc(doc: ^Document, id: Node_ID) -> bool {
 			}
 		case "id":
 			elem_id := strings.trim_space(a.value)
-			if contains_fold(elem_id, "sidebar") ||
-			   contains_fold(elem_id, "side-bar") ||
+			if any_contains_fold(elem_id, "sidebar", "side-bar") ||
 			   equal_any_fold(
 				   elem_id,
 				   "section-footer",

@@ -533,46 +533,29 @@ is_footnote_or_refs_section :: proc(doc: ^Document, id: Node_ID) -> bool {
 	if doc.nodes[id].kind != .Element {
 		return false
 	}
-	if is_footnote_element(doc, id) ||
-	   has_class_token(doc, id, "references") ||
-	   has_class_token(doc, id, "reflist") {
+	if is_footnote_element(doc, id) || has_any_class(doc, id, "references", "reflist") {
 		return true
 	}
-	buf: [64]u8
 	tag := doc.nodes[id].tag
-	if len(tag) == 2 && tag[0] == 'h' && tag[1] >= '2' && tag[1] <= '6' {
-		hdr, ov := preview_text(doc, id, buf[:])
-		if !ov &&
-		   equal_any_fold(
-			   hdr,
-			   "references",
-			   "footnotes",
-			   "notes",
-			   "citations",
-			   "bibliography",
-			   "endnotes",
-		   ) {
-			return true
-		}
+	hdr_id :=
+		is_sub_heading_tag(tag) ? id : ((tag == "div" || tag == "section") ? find_first_tag(doc, id, "h2") : NO_NODE)
+	if hdr_id == NO_NODE {
+		return false
 	}
-	if tag == "div" || tag == "section" {
-		if h2 := find_first_tag(doc, id, "h2"); h2 != NO_NODE {
-			hdr, ov := preview_text(doc, h2, buf[:])
-			if !ov &&
-			   equal_any_fold(
-				   hdr,
-				   "references",
-				   "footnotes",
-				   "notes",
-				   "citations",
-				   "bibliography",
-				   "endnotes",
-			   ) {
-				return true
-			}
-		}
-	}
-	return false
+	buf: [64]u8
+	hdr, ov := preview_text(doc, hdr_id, buf[:])
+	return(
+		!ov &&
+		equal_any_fold(
+			hdr,
+			"references",
+			"footnotes",
+			"notes",
+			"citations",
+			"bibliography",
+			"endnotes",
+		) \
+	)
 }
 
 @(private = "file")
@@ -619,24 +602,17 @@ is_trailing_image_card_list :: proc(doc: ^Document, list_id: Node_ID) -> bool {
 // Detect Table of Contents lists (>= 3 items where >= 75% are internal #anchor links).
 @(private = "file")
 is_toc_list :: proc(doc: ^Document, list_id: Node_ID) -> bool {
-	if has_class_token(doc, list_id, "references") ||
-	   has_class_token(doc, list_id, "footnotes") ||
-	   has_class_token(doc, list_id, "ltx_biblist") {
+	if has_any_class(doc, list_id, "references", "footnotes", "ltx_biblist") {
 		return false
 	}
 	if p := doc.nodes[list_id].parent; p != NO_NODE {
-		if is_footnote_element(doc, p) ||
-		   has_class_token(doc, p, "reflist") ||
-		   has_class_token(doc, p, "references") {
+		if is_footnote_element(doc, p) || has_any_class(doc, p, "reflist", "references") {
 			return false
 		}
 	}
 	if li := find_first_tag(doc, list_id, "li"); li != NO_NODE {
 		if li_id, ok := elem_attr(doc, li, "id");
-		   ok &&
-		   (has_prefix_fold(li_id, "fn") ||
-				   has_prefix_fold(li_id, "cite_note") ||
-				   has_prefix_fold(li_id, "bib.")) {
+		   ok && any_prefix_fold(li_id, "fn", "cite_note", "bib.") {
 			return false
 		}
 	}
@@ -657,9 +633,7 @@ count_toc_items :: proc(doc: ^Document, id: Node_ID, total: ^int, hash_links: ^i
 				if href, ok := elem_attr(doc, a, "href"); ok {
 					h := strings.trim_space(href)
 					if strings.has_prefix(h, "#") &&
-					   !has_prefix_fold(h, "#fn") &&
-					   !has_prefix_fold(h, "#cite_") &&
-					   !has_prefix_fold(h, "#bib.") {
+					   !any_prefix_fold(h, "#fn", "#cite_", "#bib.") {
 						hash_links^ += 1
 					}
 				}
@@ -729,20 +703,14 @@ count_direct_elems_bounded :: proc(doc: ^Document, id: Node_ID, limit: int) -> i
 
 @(private = "file")
 is_newsletter_or_cta_text :: proc(txt: string) -> bool {
-	if contains_fold(txt, "newsletter") ||
-	   contains_fold(txt, "email alert") ||
-	   contains_fold(txt, "get notified") {
-		if contains_fold(txt, "subscribe") ||
-		   contains_fold(txt, "sign up") ||
-		   contains_fold(txt, "sign-up") {
-			return true
-		}
-	}
-	if contains_fold(txt, "ready to block") &&
-	   (contains_fold(txt, "get started") || contains_fold(txt, "book a demo")) {
+	if any_contains_fold(txt, "newsletter", "email alert", "get notified") &&
+	   any_contains_fold(txt, "subscribe", "sign up", "sign-up") {
 		return true
 	}
-	return false
+	return(
+		contains_fold(txt, "ready to block") &&
+		any_contains_fold(txt, "get started", "book a demo") \
+	)
 }
 
 @(private = "file")
@@ -751,14 +719,9 @@ is_inline_related_block :: proc(doc: ^Document, id: Node_ID, buf: []u8) -> bool 
 	if first_el == NO_NODE {
 		return false
 	}
-	ftag := doc.nodes[first_el].tag
-	if ftag != "h2" &&
-	   ftag != "h3" &&
-	   ftag != "h4" &&
-	   ftag != "h5" &&
-	   ftag != "p" &&
-	   ftag != "div" &&
-	   ftag != "span" {
+	switch doc.nodes[first_el].tag {
+	case "h2", "h3", "h4", "h5", "p", "div", "span":
+	case:
 		return false
 	}
 	hdr, ov := preview_text(doc, first_el, buf)
@@ -775,47 +738,32 @@ is_inline_related_block :: proc(doc: ^Document, id: Node_ID, buf: []u8) -> bool 
 
 @(private = "file")
 is_leading_chrome_node :: proc(doc: ^Document, id: Node_ID, buf: []u8) -> bool {
-	n := &doc.nodes[id]
-	if n.tag == "a" {
-		if cls, ok := elem_attr(doc, id, "class"); ok {
-			if contains_fold(cls, "banner") ||
-			   contains_fold(cls, "backlink") ||
-			   contains_fold(cls, "back-link") {
-				return true
-			}
+	switch doc.nodes[id].tag {
+	case "a":
+		if cls, ok := elem_attr(doc, id, "class");
+		   ok && any_contains_fold(cls, "banner", "backlink", "back-link") {
+			return true
 		}
 		if typ, ok := elem_attr(doc, id, "type");
 		   ok && strings.equal_fold(strings.trim_space(typ), "button") {
 			return true
 		}
 		txt, ov := preview_text(doc, id, buf)
-		if !ov &&
-		   (contains_fold(txt, "you're invited") ||
-				   contains_fold(txt, "you’re invited") ||
-				   has_prefix_fold(txt, "←") ||
-				   has_prefix_fold(txt, "back to ")) {
-			return true
-		}
-		return false
-	}
-	if n.tag == "div" || n.tag == "span" {
+		return(
+			!ov &&
+			(any_contains_fold(txt, "you're invited", "you’re invited") ||
+					any_prefix_fold(txt, "←", "back to ")) \
+		)
+	case "div", "span":
 		txt, ov := preview_text(doc, id, buf)
-		if ov {
+		if ov || has_any_desc_tag(doc, id, "h1", "h2", "img", "article", "p") {
 			return false
 		}
-		if has_any_desc_tag(doc, id, "h1", "h2", "img", "article", "p") {
-			return false
-		}
-		if cls, ok := elem_attr(doc, id, "class"); ok {
-			if contains_fold(cls, "badge") || contains_fold(cls, "eyebrow") {
-				return true
-			}
-		}
-		if has_prefix_fold(txt, "←") ||
-		   has_prefix_fold(txt, "back to ") ||
-		   has_prefix_fold(txt, "posted by ") {
+		if cls, ok := elem_attr(doc, id, "class");
+		   ok && any_contains_fold(cls, "badge", "eyebrow") {
 			return true
 		}
+		return any_prefix_fold(txt, "←", "back to ", "posted by ")
 	}
 	return false
 }
@@ -910,19 +858,14 @@ is_short_metadata_block :: proc(doc: ^Document, id: Node_ID) -> bool {
 	if ov || len(txt) == 0 {
 		return false
 	}
-	if has_prefix_fold(txt, "date:") ||
-	   has_prefix_fold(txt, "from:") ||
-	   has_prefix_fold(txt, "to:") ||
-	   has_prefix_fold(txt, "subject:") {
+	if any_prefix_fold(txt, "date:", "from:", "to:", "subject:") {
 		return false
 	}
 	words := count_words(txt)
 	if words > 35 {
 		return false
 	}
-	if has_prefix_fold(txt, "by ") ||
-	   has_prefix_fold(txt, "posted by ") ||
-	   has_prefix_fold(txt, "written by ") {
+	if any_prefix_fold(txt, "by ", "posted by ", "written by ") {
 		if words >= 12 || (words > 4 && strings.has_suffix(txt, ".")) {
 			return false
 		}

@@ -37,10 +37,7 @@ node_to_markdown :: proc(
 	}
 	emit_node(&w, id)
 	for fn_body, idx in w.footnotes {
-		ensure_blank_line(&w)
-		fmt.sbprintf(&w.buf, "[^%d]: %s", idx + 1, fn_body)
-		w.newline_count = 0
-		ensure_blank_line(&w)
+		write_footnote_def_num(&w, idx + 1, fn_body)
 	}
 	return finish_writer(&w)
 }
@@ -254,7 +251,7 @@ emit_element :: proc(w: ^MD_Writer, id: Node_ID) {
 
 	case "h1", "h2", "h3", "h4", "h5", "h6":
 		level := int(tag[1] - '0')
-		content := render_inline_children(w.doc, id, w.base_url, w.sanitize, in_heading = true)
+		content := render_sub_markdown(w, id, inline_only = true, in_heading = true)
 		if len(content) == 0 {
 			return
 		}
@@ -416,6 +413,55 @@ emit_element :: proc(w: ^MD_Writer, id: Node_ID) {
 	}
 }
 
+render_sub_markdown :: proc(
+	w: ^MD_Writer,
+	id: Node_ID,
+	inline_only := false,
+	in_table_cell := false,
+	in_heading := false,
+	list_depth := 0,
+) -> string {
+	sub := MD_Writer {
+		doc           = w.doc,
+		buf           = strings.builder_make(0, 128, context.temp_allocator),
+		base_url      = w.base_url,
+		sanitize      = w.sanitize,
+		inline_only   = inline_only,
+		in_table_cell = in_table_cell,
+		in_heading    = in_heading,
+		list_depth    = list_depth,
+		newline_count = inline_only ? 0 : 2,
+	}
+	emit_children(&sub, id)
+	return strings.trim_space(strings.to_string(sub.buf))
+}
+
+write_footnote_def :: proc(w: ^MD_Writer, label: string, body: string) {
+	if len(body) == 0 {
+		return
+	}
+	ensure_blank_line(w)
+	strings.write_string(&w.buf, "[^")
+	strings.write_string(&w.buf, label)
+	strings.write_string(&w.buf, "]: ")
+	strings.write_string(&w.buf, body)
+	w.newline_count = 0
+	ensure_blank_line(w)
+}
+
+write_footnote_def_num :: proc(w: ^MD_Writer, idx: int, body: string) {
+	if len(body) == 0 {
+		return
+	}
+	ensure_blank_line(w)
+	strings.write_string(&w.buf, "[^")
+	strings.write_int(&w.buf, idx)
+	strings.write_string(&w.buf, "]: ")
+	strings.write_string(&w.buf, body)
+	w.newline_count = 0
+	ensure_blank_line(w)
+}
+
 @(private = "file")
 render_inline_children :: proc(
 	doc: ^Document,
@@ -425,23 +471,23 @@ render_inline_children :: proc(
 	in_heading := false,
 	in_table_cell := false,
 ) -> string {
-	sub := MD_Writer {
-		doc           = doc,
-		buf           = strings.builder_make(0, 256, context.temp_allocator),
-		base_url      = base_url,
-		sanitize      = sanitize,
-		inline_only   = true,
-		in_table_cell = in_table_cell,
-		in_heading    = in_heading,
-		newline_count = 0,
+	tmp := MD_Writer {
+		doc      = doc,
+		base_url = base_url,
+		sanitize = sanitize,
 	}
-	emit_children(&sub, id)
-	return strings.trim_space(strings.to_string(sub.buf))
+	return render_sub_markdown(
+		&tmp,
+		id,
+		inline_only = true,
+		in_table_cell = in_table_cell,
+		in_heading = in_heading,
+	)
 }
 
 @(private = "file")
 emit_wrapped_inline :: proc(w: ^MD_Writer, id: Node_ID, marker: string) {
-	inner := render_inline_children(w.doc, id, w.base_url, w.sanitize)
+	inner := render_sub_markdown(w, id, inline_only = true)
 	if len(inner) == 0 {
 		return
 	}
@@ -664,7 +710,7 @@ emit_link :: proc(w: ^MD_Writer, id: Node_ID) {
 		return
 	}
 
-	label := render_inline_children(w.doc, id, w.base_url, w.sanitize)
+	label := render_sub_markdown(w, id, inline_only = true)
 	if label == "↩︎" || label == "↩" || label == "↑" {
 		return
 	}
@@ -1211,8 +1257,7 @@ emit_mathml_tex :: proc(doc: ^Document, id: Node_ID, b: ^strings.Builder) {
 	case "annotation", "annotation-xml":
 		return
 	case "mfrac":
-		c1 := next_elem_child(doc, n.first_child)
-		c2 := c1 != NO_NODE ? next_elem_child(doc, doc.nodes[c1].next) : NO_NODE
+		c1, c2, _ := elem_children_3(doc, id)
 		strings.write_string(b, "\\frac{")
 		emit_mathml_tex(doc, c1, b)
 		strings.write_string(b, "}{")
@@ -1225,34 +1270,22 @@ emit_mathml_tex :: proc(doc: ^Document, id: Node_ID, b: ^strings.Builder) {
 		strings.write_byte(b, '}')
 		return
 	case "mroot":
-		c1 := next_elem_child(doc, n.first_child)
-		c2 := c1 != NO_NODE ? next_elem_child(doc, doc.nodes[c1].next) : NO_NODE
+		c1, c2, _ := elem_children_3(doc, id)
 		strings.write_string(b, "\\sqrt[")
 		emit_mathml_tex(doc, c2, b)
 		strings.write_string(b, "]{")
 		emit_mathml_tex(doc, c1, b)
 		strings.write_byte(b, '}')
 		return
-	case "msup":
-		c1 := next_elem_child(doc, n.first_child)
-		c2 := c1 != NO_NODE ? next_elem_child(doc, doc.nodes[c1].next) : NO_NODE
+	case "msup", "msub":
+		c1, c2, _ := elem_children_3(doc, id)
 		emit_mathml_tex(doc, c1, b)
-		strings.write_string(b, "^{")
+		strings.write_string(b, n.tag == "msup" ? "^{" : "_{")
 		emit_mathml_tex(doc, c2, b)
 		strings.write_byte(b, '}')
 		return
-	case "msub":
-		c1 := next_elem_child(doc, n.first_child)
-		c2 := c1 != NO_NODE ? next_elem_child(doc, doc.nodes[c1].next) : NO_NODE
-		emit_mathml_tex(doc, c1, b)
-		strings.write_string(b, "_{")
-		emit_mathml_tex(doc, c2, b)
-		strings.write_byte(b, '}')
-		return
-	case "msubsup":
-		c1 := next_elem_child(doc, n.first_child)
-		c2 := c1 != NO_NODE ? next_elem_child(doc, doc.nodes[c1].next) : NO_NODE
-		c3 := c2 != NO_NODE ? next_elem_child(doc, doc.nodes[c2].next) : NO_NODE
+	case "msubsup", "munderover":
+		c1, c2, c3 := elem_children_3(doc, id)
 		emit_mathml_tex(doc, c1, b)
 		strings.write_string(b, "_{")
 		emit_mathml_tex(doc, c2, b)
@@ -1260,47 +1293,20 @@ emit_mathml_tex :: proc(doc: ^Document, id: Node_ID, b: ^strings.Builder) {
 		emit_mathml_tex(doc, c3, b)
 		strings.write_byte(b, '}')
 		return
-	case "mover":
-		c1 := next_elem_child(doc, n.first_child)
-		c2 := c1 != NO_NODE ? next_elem_child(doc, doc.nodes[c1].next) : NO_NODE
-		if cmd, ok := mathml_mover_accent(doc, c2); ok {
+	case "mover", "munder":
+		c1, c2, _ := elem_children_3(doc, id)
+		is_over := n.tag == "mover"
+		if cmd, ok := (is_over ? mathml_mover_accent : mathml_munder_accent)(doc, c2); ok {
 			strings.write_string(b, cmd)
 			strings.write_byte(b, '{')
 			emit_mathml_tex(doc, c1, b)
 			strings.write_byte(b, '}')
 			return
 		}
-		strings.write_string(b, "\\overset{")
+		strings.write_string(b, is_over ? "\\overset{" : "\\underset{")
 		emit_mathml_tex(doc, c2, b)
 		strings.write_string(b, "}{")
 		emit_mathml_tex(doc, c1, b)
-		strings.write_byte(b, '}')
-		return
-	case "munder":
-		c1 := next_elem_child(doc, n.first_child)
-		c2 := c1 != NO_NODE ? next_elem_child(doc, doc.nodes[c1].next) : NO_NODE
-		if cmd, ok := mathml_munder_accent(doc, c2); ok {
-			strings.write_string(b, cmd)
-			strings.write_byte(b, '{')
-			emit_mathml_tex(doc, c1, b)
-			strings.write_byte(b, '}')
-			return
-		}
-		strings.write_string(b, "\\underset{")
-		emit_mathml_tex(doc, c2, b)
-		strings.write_string(b, "}{")
-		emit_mathml_tex(doc, c1, b)
-		strings.write_byte(b, '}')
-		return
-	case "munderover":
-		c1 := next_elem_child(doc, n.first_child)
-		c2 := c1 != NO_NODE ? next_elem_child(doc, doc.nodes[c1].next) : NO_NODE
-		c3 := c2 != NO_NODE ? next_elem_child(doc, doc.nodes[c2].next) : NO_NODE
-		emit_mathml_tex(doc, c1, b)
-		strings.write_string(b, "_{")
-		emit_mathml_tex(doc, c2, b)
-		strings.write_string(b, "}^{")
-		emit_mathml_tex(doc, c3, b)
 		strings.write_byte(b, '}')
 		return
 	case "menclose":
@@ -1485,6 +1491,13 @@ emit_mathml_children :: proc(doc: ^Document, id: Node_ID, b: ^strings.Builder) {
 	}
 }
 
+elem_children_3 :: proc(doc: ^Document, id: Node_ID) -> (c1, c2, c3: Node_ID) {
+	c1 = next_elem_child(doc, doc.nodes[id].first_child)
+	c2 = c1 != NO_NODE ? next_elem_child(doc, doc.nodes[c1].next) : NO_NODE
+	c3 = c2 != NO_NODE ? next_elem_child(doc, doc.nodes[c2].next) : NO_NODE
+	return
+}
+
 next_elem_child :: proc(doc: ^Document, id: Node_ID) -> Node_ID {
 	cur := id
 	for cur != NO_NODE {
@@ -1498,15 +1511,7 @@ next_elem_child :: proc(doc: ^Document, id: Node_ID) -> Node_ID {
 
 @(private = "file")
 emit_blockquote :: proc(w: ^MD_Writer, id: Node_ID) {
-	sub := MD_Writer {
-		doc           = w.doc,
-		buf           = strings.builder_make(0, 512, context.temp_allocator),
-		base_url      = w.base_url,
-		sanitize      = w.sanitize,
-		newline_count = 2,
-	}
-	emit_children(&sub, id)
-	inner := strings.trim_space(strings.to_string(sub.buf))
+	inner := render_sub_markdown(w, id)
 	if len(inner) == 0 {
 		return
 	}
@@ -1564,16 +1569,7 @@ emit_list :: proc(w: ^MD_Writer, id: Node_ID, ordered: bool) {
 
 @(private = "file")
 emit_list_item :: proc(w: ^MD_Writer, id: Node_ID, ordered: bool, idx: int) {
-	sub := MD_Writer {
-		doc           = w.doc,
-		buf           = strings.builder_make(0, 256, context.temp_allocator),
-		base_url      = w.base_url,
-		sanitize      = w.sanitize,
-		list_depth    = w.list_depth,
-		newline_count = 2,
-	}
-	emit_children(&sub, id)
-	inner := strings.trim_space(strings.to_string(sub.buf))
+	inner := render_sub_markdown(w, id, list_depth = w.list_depth)
 	if len(inner) == 0 {
 		return
 	}
@@ -1808,28 +1804,21 @@ is_code_gutter_element :: proc(doc: ^Document, id: Node_ID) -> bool {
 	if style, ok := elem_attr(doc, id, "style"); ok && style_has_user_select_none(style) {
 		return true
 	}
-	cls, ok := elem_attr(doc, id, "class")
-	if !ok {
-		return false
-	}
-	it := cls
-	for tok in strings.fields_iterator(&it) {
-		switch tok {
-		case "ln",
-		     "lnt",
-		     "lineno",
-		     "linenos",
-		     "linenumber",
-		     "line-number",
-		     "line-numbers-rows",
-		     "hljs-ln-numbers",
-		     "react-syntax-highlighter-line-number",
-		     "rouge-gutter",
-		     "gutter":
-			return true
-		}
-	}
-	return false
+	return has_any_class(
+		doc,
+		id,
+		"ln",
+		"lnt",
+		"lineno",
+		"linenos",
+		"linenumber",
+		"line-number",
+		"line-numbers-rows",
+		"hljs-ln-numbers",
+		"react-syntax-highlighter-line-number",
+		"rouge-gutter",
+		"gutter",
+	)
 }
 
 @(private = "file")
@@ -1853,22 +1842,11 @@ style_has_user_select_none :: proc(style: string) -> bool {
 
 @(private = "file")
 is_code_line_element :: proc(doc: ^Document, id: Node_ID) -> bool {
-	tag := doc.nodes[id].tag
-	switch tag {
+	switch doc.nodes[id].tag {
 	case "div", "p", "li", "tr":
 		return true
 	case "span":
-		cls, ok := elem_attr(doc, id, "class")
-		if !ok {
-			return false
-		}
-		it := cls
-		for tok in strings.fields_iterator(&it) {
-			switch tok {
-			case "line", "code-line", "doc-code-line", "cl":
-				return true
-			}
-		}
+		return has_any_class(doc, id, "line", "code-line", "doc-code-line", "cl")
 	}
 	return false
 }

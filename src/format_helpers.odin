@@ -3,6 +3,17 @@ package yoink
 import "core:fmt"
 import "core:strings"
 
+@(private = "file")
+find_prefixed_token :: proc(cls: string, prefix: string, exclude := "") -> (string, bool) {
+	it := cls
+	for tok in strings.fields_iterator(&it) {
+		if strings.has_prefix(tok, prefix) && len(tok) > len(prefix) && tok != exclude {
+			return tok[len(prefix):], true
+		}
+	}
+	return "", false
+}
+
 // Emit callouts (Obsidian [data-callout], GitHub .markdown-alert, aside.callout-*,
 // Hugo .admonition, Bootstrap .alert.alert-*) as > [!type][+-] Title blocks.
 emit_callout :: proc(w: ^MD_Writer, id: Node_ID) -> bool {
@@ -42,24 +53,10 @@ emit_callout :: proc(w: ^MD_Writer, id: Node_ID) -> bool {
 		title_class = "callout-title"
 		content_class = "callout-content"
 	} else if has_whitespace_token(cls, "markdown-alert") {
-		kind = "note"
-		it := cls
-		for tok in strings.fields_iterator(&it) {
-			if strings.has_prefix(tok, "markdown-alert-") && len(tok) > len("markdown-alert-") {
-				kind = tok[len("markdown-alert-"):]
-				break
-			}
-		}
+		kind = find_prefixed_token(cls, "markdown-alert-") or_else "note"
 		title_class = "markdown-alert-title"
 	} else if n.tag == "aside" && contains_fold(cls, "callout") {
-		kind = "note"
-		it := cls
-		for tok in strings.fields_iterator(&it) {
-			if strings.has_prefix(tok, "callout-") && len(tok) > len("callout-") {
-				kind = tok[len("callout-"):]
-				break
-			}
-		}
+		kind = find_prefixed_token(cls, "callout-") or_else "note"
 		content_class = "callout-content"
 	} else if has_whitespace_token(cls, "admonition") {
 		kind = "note"
@@ -86,18 +83,7 @@ emit_callout :: proc(w: ^MD_Writer, id: Node_ID) -> bool {
 		title_class = "admonition-title"
 		content_class = "admonition-content"
 	} else if has_whitespace_token(cls, "alert") {
-		it := cls
-		for tok in strings.fields_iterator(&it) {
-			if strings.has_prefix(tok, "alert-") &&
-			   tok != "alert-dismissible" &&
-			   len(tok) > len("alert-") {
-				kind = tok[len("alert-"):]
-				break
-			}
-		}
-		if len(kind) == 0 {
-			return false
-		}
+		kind = find_prefixed_token(cls, "alert-", "alert-dismissible") or_return
 		title_class = "alert-heading"
 	} else {
 		return false
@@ -341,15 +327,7 @@ collect_footnote_node :: proc(
 			node_remove(doc, fc)
 		}
 	}
-	sub := MD_Writer {
-		doc           = doc,
-		buf           = strings.builder_make(0, 128, context.temp_allocator),
-		base_url      = w.base_url,
-		sanitize      = w.sanitize,
-		newline_count = 2,
-	}
-	emit_children(&sub, id)
-	body := strings.trim_space(strings.to_string(sub.buf))
+	body := render_sub_markdown(w, id)
 	if len(body) == 0 {
 		return
 	}
@@ -375,25 +353,7 @@ emit_footnote_def_div :: proc(w: ^MD_Writer, id: Node_ID) -> bool {
 	if len(num) == 0 {
 		return false
 	}
-	sub := MD_Writer {
-		doc           = doc,
-		buf           = strings.builder_make(0, 128, context.temp_allocator),
-		base_url      = w.base_url,
-		sanitize      = w.sanitize,
-		newline_count = 2,
-	}
-	emit_children(&sub, body_div)
-	body := strings.trim_space(strings.to_string(sub.buf))
-	if len(body) == 0 {
-		return true
-	}
-	ensure_blank_line(w)
-	strings.write_string(&w.buf, "[^")
-	strings.write_string(&w.buf, num)
-	strings.write_string(&w.buf, "]: ")
-	strings.write_string(&w.buf, body)
-	w.newline_count = 0
-	ensure_blank_line(w)
+	write_footnote_def(w, num, render_sub_markdown(w, body_div))
 	return true
 }
 
@@ -462,24 +422,7 @@ emit_arxiv_biblist :: proc(w: ^MD_Writer, ul_id: Node_ID) -> bool {
 			if len(label) == 0 {
 				label = fmt.tprintf("%d", idx)
 			}
-			sub := MD_Writer {
-				doc           = doc,
-				buf           = strings.builder_make(0, 256, context.temp_allocator),
-				base_url      = w.base_url,
-				sanitize      = w.sanitize,
-				newline_count = 2,
-			}
-			emit_children(&sub, ch)
-			body := strings.trim_space(strings.to_string(sub.buf))
-			if len(body) > 0 {
-				ensure_blank_line(w)
-				strings.write_string(&w.buf, "[^")
-				strings.write_string(&w.buf, label)
-				strings.write_string(&w.buf, "]: ")
-				strings.write_string(&w.buf, body)
-				w.newline_count = 0
-				ensure_blank_line(w)
-			}
+			write_footnote_def(w, label, render_sub_markdown(w, ch))
 			idx += 1
 		}
 		ch = doc.nodes[ch].next
@@ -490,10 +433,7 @@ emit_arxiv_biblist :: proc(w: ^MD_Writer, ul_id: Node_ID) -> bool {
 // Format footnote definition <ol> as Markdown footnote definitions ([^id]: ...).
 emit_footnote_list :: proc(w: ^MD_Writer, ol_id: Node_ID) -> bool {
 	doc := w.doc
-	is_fn :=
-		has_class_token(doc, ol_id, "references") ||
-		has_class_token(doc, ol_id, "footnotes") ||
-		has_class_token(doc, ol_id, "wp-block-footnotes")
+	is_fn := has_any_class(doc, ol_id, "references", "footnotes", "wp-block-footnotes")
 	if !is_fn {
 		if p := doc.nodes[ol_id].parent; p != NO_NODE {
 			pn := &doc.nodes[p]
@@ -520,10 +460,7 @@ emit_footnote_list :: proc(w: ^MD_Writer, ol_id: Node_ID) -> bool {
 	if !is_fn {
 		if li := find_first_tag(doc, ol_id, "li"); li != NO_NODE {
 			if li_id, ok := elem_attr(doc, li, "id");
-			   ok &&
-			   (has_prefix_fold(li_id, "fn:") ||
-					   has_prefix_fold(li_id, "fn-") ||
-					   has_prefix_fold(li_id, "cite_note-")) {
+			   ok && any_prefix_fold(li_id, "fn:", "fn-", "cite_note-") {
 				is_fn = true
 			}
 		}
@@ -533,37 +470,16 @@ emit_footnote_list :: proc(w: ^MD_Writer, ol_id: Node_ID) -> bool {
 	}
 
 	idx := 1
-	child := doc.nodes[ol_id].first_child
-	for child != NO_NODE {
-		if doc.nodes[child].kind == .Element && doc.nodes[child].tag == "li" {
-			fn_label := ""
-			// Use sequential numeric label (matches defuddle's standardized [^1], [^2], ... numbering)
-			fn_label = fmt.tprintf("%d", idx)
-
-			sub := MD_Writer {
-				doc           = doc,
-				buf           = strings.builder_make(0, 256, context.temp_allocator),
-				base_url      = w.base_url,
-				sanitize      = w.sanitize,
-				newline_count = 2,
-			}
-			emit_children(&sub, child)
-			body := strings.trim_space(strings.to_string(sub.buf))
-			body = strings.trim_left(body, " \t^↑")
-			body = strings.trim_right(body, " \t↩︎↩↑^")
-			body = strings.trim_space(body)
-			if len(body) > 0 {
-				ensure_blank_line(w)
-				strings.write_string(&w.buf, "[^")
-				strings.write_string(&w.buf, fn_label)
-				strings.write_string(&w.buf, "]: ")
-				strings.write_string(&w.buf, body)
-				w.newline_count = 0
-				ensure_blank_line(w)
-			}
-			idx += 1
+	for child := doc.nodes[ol_id].first_child; child != NO_NODE; child = doc.nodes[child].next {
+		if doc.nodes[child].kind != .Element || doc.nodes[child].tag != "li" {
+			continue
 		}
-		child = doc.nodes[child].next
+		body := render_sub_markdown(w, child)
+		body = strings.trim_space(
+			strings.trim_right(strings.trim_left(body, " \t^↑"), " \t↩︎↩↑^"),
+		)
+		write_footnote_def_num(w, idx, body)
+		idx += 1
 	}
 	return true
 }
@@ -574,27 +490,11 @@ two_child_gutter_code :: proc(doc: ^Document, id: Node_ID) -> (Node_ID, bool) {
 	if n.tag != "div" && n.tag != "span" {
 		return NO_NODE, false
 	}
-	c0 := NO_NODE
-	c1 := NO_NODE
-	count := 0
-	ch := n.first_child
-	for ch != NO_NODE {
-		if doc.nodes[ch].kind == .Element {
-			count += 1
-			if count == 1 {
-				c0 = ch
-			} else if count == 2 {
-				c1 = ch
-			} else {
-				return NO_NODE, false
-			}
-		}
-		ch = doc.nodes[ch].next
-	}
-	if count != 2 {
+	c0, c1, c2 := elem_children_3(doc, id)
+	if c1 == NO_NODE || c2 != NO_NODE {
 		return NO_NODE, false
 	}
-	txt := strings.trim_space(collect_raw_text(doc, c0, false, context.temp_allocator))
+	txt := node_text_trimmed(doc, c0, sanitize = false)
 	if len(txt) == 0 || len(txt) > 6 {
 		return NO_NODE, false
 	}

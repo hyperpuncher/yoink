@@ -146,19 +146,18 @@ extract_content :: proc(
 		}
 	}
 	want_meta := opts.format == .json || (opts.frontmatter && opts.format == .md)
-	if len(targets) == 1 && !want_meta && opts.format == .md {
-		return node_to_markdown(&doc, targets[0], effective_base, sanitize, allocator), ""
-	}
-
 	meta: [Meta_Field]string
 	if want_meta {
 		meta = extract_document_meta(&doc, effective_base)
-		if opts.article && !opts.raw && len(targets) > 0 {
-			if len(meta[.title]) > 0 {
-				strip_duplicate_h1(&doc, targets[0], meta[.title])
-			}
-			strip_article_patterns(&doc, targets[0], meta[.title])
+	}
+	if opts.article && !opts.raw && len(targets) > 0 {
+		if len(meta[.title]) > 0 {
+			strip_duplicate_h1(&doc, targets[0], meta[.title])
 		}
+		strip_article_patterns(&doc, targets[0], meta[.title])
+	}
+	if len(targets) == 1 && !want_meta && opts.format == .md {
+		return node_to_markdown(&doc, targets[0], effective_base, sanitize, allocator), ""
 	}
 
 	if opts.format == .html {
@@ -321,14 +320,20 @@ strip_article_chrome :: proc(doc: ^Document, root: Node_ID) {
 	if root == NO_NODE {
 		return
 	}
+	root_parent := doc.nodes[root].parent
 	child := doc.nodes[root].first_child
 	for child != NO_NODE {
 		next := doc.nodes[child].next
 		if doc.nodes[child].kind == .Element {
-			if is_article_chrome(doc, child) {
+			if doc.nodes[child].tag == "input" && is_search_input(doc, child) {
+				remove_search_widget_ancestor(doc, child)
+			} else if is_article_chrome(doc, child) {
 				node_remove(doc, child)
 			} else {
 				strip_article_chrome(doc, child)
+			}
+			if root_parent != NO_NODE && doc.nodes[root].parent == NO_NODE {
+				return
 			}
 		}
 		child = next
@@ -1015,6 +1020,8 @@ is_article_chrome :: proc(doc: ^Document, id: Node_ID) -> bool {
 				"complementary",
 				"contentinfo",
 				"search",
+				"searchbox",
+				"listbox",
 			) {
 				return true
 			}
@@ -1115,6 +1122,32 @@ is_article_chrome :: proc(doc: ^Document, id: Node_ID) -> bool {
 		}
 	}
 	return false
+}
+
+@(private = "file")
+is_search_input :: proc(doc: ^Document, id: Node_ID) -> bool {
+	typ := strings.trim_space(elem_attr(doc, id, "type") or_else "")
+	role := strings.trim_space(elem_attr(doc, id, "role") or_else "")
+	return strings.equal_fold(typ, "search") || equal_any_fold(role, "searchbox", "combobox")
+}
+
+@(private = "file")
+remove_search_widget_ancestor :: proc(doc: ^Document, input_id: Node_ID) {
+	target := input_id
+	p := doc.nodes[input_id].parent
+	for _ in 0 ..< 3 {
+		if p == NO_NODE {
+			break
+		}
+		pt := doc.nodes[p].tag
+		if (pt != "div" && pt != "section") ||
+		   has_at_least_text_bytes(doc, p, MAIN_MIN_TEXT_BYTES) {
+			break
+		}
+		target = p
+		p = doc.nodes[p].parent
+	}
+	node_remove(doc, target)
 }
 
 @(private = "file")

@@ -303,7 +303,10 @@ test_article_mode :: proc(t: ^testing.T) {
 	)
 	html := strings.concatenate(
 		{
-			"<body><main><nav>Sidebar TOC</nav><article><header><h1>Post Title</h1></header><p>",
+			"<body><main><nav>Sidebar TOC</nav><article><header><h1>Post Title</h1>",
+			"<div class='search-wrap'><input type='search' role='combobox'><div>⌘K</div><div>Ctrl+K</div></div>",
+			"<details><summary>Contents</summary><ul><li><a href='#a'>A</a></li><li><a href='#b'>B</a></li><li><a href='#c'>C</a></li></ul></details>",
+			"</header><p>",
 			long_body,
 			"</p><aside>Related links</aside><footer>Share</footer></article></main></body>",
 		},
@@ -314,6 +317,8 @@ test_article_mode :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(out, "# Post Title"))
 	testing.expect(t, strings.contains(out, "Article body sentence"))
 	testing.expect(t, !strings.contains(out, "Sidebar TOC"))
+	testing.expect(t, !strings.contains(out, "Ctrl+K"))
+	testing.expect(t, !strings.contains(out, "Contents"))
 	testing.expect(t, !strings.contains(out, "Related links"))
 	testing.expect(t, !strings.contains(out, "Share"))
 

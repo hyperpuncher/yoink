@@ -260,6 +260,31 @@ strip_patterns_pass :: proc(doc: ^Document, root: Node_ID, seen_prose: ^bool) {
 			continue
 		}
 
+		// 1a. Collapsible <details> Table of Contents widgets (<summary>Contents</summary> + TOC list)
+		if tag == "details" {
+			if sum := find_first_tag(doc, ch, "summary"); sum != NO_NODE {
+				hdr, ov := preview_text(doc, sum, buf[:40])
+				if !ov &&
+				   equal_any_fold(
+					   hdr,
+					   "contents",
+					   "table of contents",
+					   "on this page",
+					   "in this article",
+					   "in this guide",
+					   "in this post",
+				   ) {
+					ul := find_first_tag(doc, ch, "ul")
+					ol := ul == NO_NODE ? find_first_tag(doc, ch, "ol") : ul
+					if ol != NO_NODE && is_toc_list(doc, ol) {
+						node_remove(doc, ch)
+						ch = next
+						continue
+					}
+				}
+			}
+		}
+
 		// 1. Table of Contents lists & trailing image-card lists
 		if tag == "ul" || tag == "ol" {
 			if is_toc_list(doc, ch) {

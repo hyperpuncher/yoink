@@ -5,7 +5,7 @@ url > md
 ## features
 
 - ~870 KB native binary, zero third-party dependencies (links only `libcurl` + `libc`)
-- 618 KB (`~205 KB` gzip) freestanding `wasm32` package with zero host imports for Bun, Node, Deno, Workers, and browsers
+- 619 KB (`~206 KB` gzip) freestanding `wasm32` package with zero host imports for Bun, Node, Deno, Workers, and browsers
 - strips scripts, styles, hidden elements, zero-width chars, and control chars by default
 - scopes to `<main>` automatically, with `--article`, `--frontmatter`, `-f json`, and CSS selector filtering
 - extracts structured threads directly from DOM (Hacker News, Reddit, X, Mastodon, GitHub, Gmail, Substack)

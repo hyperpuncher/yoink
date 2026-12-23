@@ -805,3 +805,46 @@ write_escaped_attr_val :: proc(b: ^strings.Builder, s: string) {
 		}
 	}
 }
+
+is_sub_heading_tag :: #force_inline proc(tag: string) -> bool {
+	return len(tag) == 2 && tag[0] == 'h' && tag[1] >= '2' && tag[1] <= '6'
+}
+
+any_prefix_fold :: proc(s: string, prefixes: ..string) -> bool {
+	for p in prefixes {
+		if has_prefix_fold(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+any_contains_fold :: proc(s: string, needles: ..string) -> bool {
+	for n in needles {
+		if contains_fold(s, n) {
+			return true
+		}
+	}
+	return false
+}
+
+has_any_class :: proc(doc: ^Document, id: Node_ID, classes: ..string) -> bool {
+	cls := elem_attr(doc, id, "class") or_return
+	for tok in strings.fields_iterator(&cls) {
+		for want in classes {
+			if strings.equal_fold(tok, want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+node_text_trimmed :: proc(
+	doc: ^Document,
+	id: Node_ID,
+	sanitize := true,
+	allocator := context.temp_allocator,
+) -> string {
+	return strings.trim_space(collect_raw_text(doc, id, sanitize, allocator))
+}

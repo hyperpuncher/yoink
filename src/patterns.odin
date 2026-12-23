@@ -838,6 +838,8 @@ is_related_or_cta_heading :: proc(hdr: string) -> bool {
 		"read next",
 		"read more",
 		"read also",
+		"continue reading",
+		"keep reading",
 		"further reading",
 		"see also",
 		"more to read",

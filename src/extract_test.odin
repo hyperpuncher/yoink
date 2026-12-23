@@ -523,6 +523,20 @@ test_json_metadata_multilingual_and_image_safety :: proc(t: ^testing.T) {
 	testing.expect(t, !strings.contains(ja_out, "別の記事"))
 	testing.expect(t, strings.contains(ja_out, `"wordCount":42`))
 
+	// Empty CSS selector match in JSON mode must still emit valid JSON with metadata and empty content
+	empty_sel_out := expect_extract(
+		t,
+		`<html><head><title>Example Domain</title></head><body><p>Hello</p></body></html>`,
+		Extract_Options {
+			format = .json,
+			base_url = "https://example.com",
+			css_selector = ".does-not-exist",
+		},
+	)
+	testing.expect(t, strings.contains(empty_sel_out, `"title":"Example Domain"`))
+	testing.expect(t, strings.contains(empty_sel_out, `"wordCount":0`))
+	testing.expect(t, strings.contains(empty_sel_out, `"content":""`))
+
 	// Image safety (reject javascript: data-src), figure picture dedup, lightbox dedup, MathML menclose
 	safe_html :=
 		`<body><article>` +

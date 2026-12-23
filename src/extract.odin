@@ -31,8 +31,9 @@ extract_content :: proc(
 	output: string,
 	err_msg: string,
 ) {
+	css_selector := strings.trim_space(opts.css_selector)
 	if is_markdown_content_type(opts.content_type) &&
-	   len(opts.css_selector) == 0 &&
+	   len(css_selector) == 0 &&
 	   opts.format != .html {
 		clean := opts.raw ? body : strip_invisible_chars(body, context.temp_allocator)
 		if opts.format == .json {
@@ -59,7 +60,7 @@ extract_content :: proc(
 		sanitize_dom(&doc, root, sparse_body)
 	}
 
-	if sparse_body && (opts.format == .md || opts.format == .json) && len(opts.css_selector) == 0 {
+	if sparse_body && (opts.format == .md || opts.format == .json) && len(css_selector) == 0 {
 		if bb_body, bb_meta := extract_bbcode_data_md(&doc, opts.base_url, context.temp_allocator);
 		   len(bb_body) > 0 {
 			return finalize_extracted_md(&doc, opts, bb_body, bb_meta, allocator), ""
@@ -70,7 +71,7 @@ extract_content :: proc(
 	   !opts.raw &&
 	   !opts.full &&
 	   (opts.format == .md || opts.format == .json) &&
-	   len(opts.css_selector) == 0 {
+	   len(css_selector) == 0 {
 		if struct_body, smeta := extract_structured_md(
 			&doc,
 			root,
@@ -83,14 +84,10 @@ extract_content :: proc(
 
 	default_targets: [2]Node_ID
 	targets: []Node_ID
-	if len(opts.css_selector) > 0 {
-		selected, sel_err := select_nodes(&doc, root, opts.css_selector, context.temp_allocator)
+	if len(css_selector) > 0 {
+		selected, sel_err := select_nodes(&doc, root, css_selector, context.temp_allocator)
 		if sel_err != .None {
-			return "", fmt.aprintf(
-				"invalid CSS selector: %s",
-				opts.css_selector,
-				allocator = allocator,
-			)
+			return "", fmt.aprintf("invalid CSS selector: %s", css_selector, allocator = allocator)
 		}
 		targets = selected[:]
 	} else {
@@ -134,7 +131,7 @@ extract_content :: proc(
 		}
 	}
 
-	if len(targets) == 0 {
+	if len(targets) == 0 && opts.format != .json {
 		return "", ""
 	}
 

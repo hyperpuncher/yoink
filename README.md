@@ -166,7 +166,7 @@ const yoink = await loadYoink(wasmModule);
 
 ## development
 
-> requires odin (`dev-2026-12`), just, and libcurl
+> requires odin (`dev-2026-12a`), just, and libcurl
 
 ```sh
 just check
